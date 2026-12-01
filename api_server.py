@@ -486,7 +486,8 @@ def typeset(req: TypesetRequest):
         gutter_msg = 'OK'
         try:
             from typeset_engine import validate_gutter
-            gutter_valid, req_gutter, actual_gutter, gutter_msg = validate_gutter(page_count)
+            gutter_valid, req_gutter, actual_gutter, gutter_msg = validate_gutter(
+                page_count, margin_inside_inch=engine.MARGIN_INSIDE / 72.0)
             if not gutter_valid:
                 print(f'GUTTER WARNING: {gutter_msg}')
         except Exception as gutter_err:
