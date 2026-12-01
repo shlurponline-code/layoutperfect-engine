@@ -538,9 +538,12 @@ def parse_table_lines(table_lines):
 # MANUSCRIPT PARSER
 # âââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââ
 
-def validate_gutter(page_count, margin_inside_inch=1.0, inner_margin_inch=0.606):
-    """Validate gutter meets KDP requirements based on page count.
-    Returns (is_valid, required_gutter_inches, actual_gutter_inches, message)."""
+def validate_gutter(page_count, margin_inside_inch=1.0):
+    """Check the inside margin against KDP's requirement for this page count.
+
+    KDP's table is the inside (spine-side) margin itself, so the margin the book
+    was actually set with is compared directly against it.
+    Returns (is_valid, required_inches, actual_inches, message)."""
     if page_count <= 150:
         required = 0.375
     elif page_count <= 300:
@@ -551,11 +554,11 @@ def validate_gutter(page_count, margin_inside_inch=1.0, inner_margin_inch=0.606)
         required = 0.75
     else:
         required = 0.875
-    actual_gutter = margin_inside_inch - inner_margin_inch
-    if actual_gutter < required:
-        return (False, required, actual_gutter,
-                f'Gutter {actual_gutter:.3f}" is less than KDP requirement {required:.3f}" for {page_count} pages')
-    return (True, required, actual_gutter, 'OK')
+    actual_margin = margin_inside_inch
+    if actual_margin + 1e-6 < required:
+        return (False, required, actual_margin,
+                f'Inside margin {actual_margin:.3f}" is below KDP\'s {required:.3f}" minimum for {page_count} pages')
+    return (True, required, actual_margin, 'OK')
 
 
 def parse_manuscript(filepath):
