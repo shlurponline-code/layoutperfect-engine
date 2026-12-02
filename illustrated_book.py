@@ -438,6 +438,9 @@ class LetterGrid(Flowable):
             self.height = 0
             return self.width, 0
         self.cell = min(avail_width / float(self.cols), 26.0)
+        # Shrink the cells rather than push the grid onto a page of its own.
+        room = max(avail_height - self.words_h - 8.0, 80.0)
+        self.cell = min(self.cell, room / float(len(self.rows)))
         self.grid_h = self.cell * len(self.rows)
         self.words_h = 0.0
         if self.words:
