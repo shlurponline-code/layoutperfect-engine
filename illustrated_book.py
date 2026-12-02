@@ -362,6 +362,30 @@ class Opener(Flowable):
                        FONT_B, 18, 23, self.width / 2.0, 58)
 
 
+class ExtraOpener(Flowable):
+    """Back-matter opener: ornament and title, on a fresh page, with no chapter number."""
+
+    def __init__(self, doc, index, title):
+        Flowable.__init__(self)
+        self.doc = doc
+        self.index = index
+        self.title = title or ''
+
+    def wrap(self, avail_width, avail_height):
+        self.width = avail_width
+        self.height = 132
+        return self.width, self.height
+
+    def draw(self):
+        canvas = self.canv
+        self.doc.page_marks[canvas.getPageNumber()] = 'opener'
+        self.doc.chapter_pages[self.index] = canvas.getPageNumber()
+        _ornament(canvas, self.width / 2.0, 96, 92)
+        canvas.setFillColor(C_BODY)
+        _centred_block(canvas, _wrap(self.title, FONT_B, 18, self.width - 12),
+                       FONT_B, 18, 23, self.width / 2.0, 58)
+
+
 class SceneBreak(Flowable):
     def __init__(self, doc):
         Flowable.__init__(self)
@@ -549,7 +573,12 @@ def _story(doc, payload, toc_pages):
     payload = payload or {}
     front = payload.get('front_matter') or {}
     artwork = payload.get('artwork') or {}
-    chapters = payload.get('chapters') or []
+    all_chapters = payload.get('chapters') or []
+    # Extra pages (activities, quizzes, answers) carry extra=True: they print
+    # after the story closes, without a chapter number, and stay out of the
+    # contents.
+    chapters = [chapter for chapter in all_chapters if not chapter.get('extra')]
+    extras = [chapter for chapter in all_chapters if chapter.get('extra')]
     doc.book_title = payload.get('title') or ''
     doc.words = payload.get('words') or {}
 
@@ -590,10 +619,9 @@ def _story(doc, payload, toc_pages):
     story.append(FrontPage(doc, lambda c, w, h: _contents(
         c, w, h, entries, doc.words.get('contents') or 'Contents')))
 
-    for index, chapter in enumerate(chapters):
+    def render_chapter(chapter, index, opener):
         story.append(PageBreak())
-        story.append(Opener(doc, index, _chapter_label(doc, index + 1),
-                            chapter.get('title') or ''))
+        story.append(opener)
         paragraphs = 0
         for segment in (chapter.get('segments') or []):
             kind = segment.get('type')
@@ -616,8 +644,17 @@ def _story(doc, payload, toc_pages):
                 story.append(Spacer(1, 2))
                 paragraphs += 1
 
+    for index, chapter in enumerate(chapters):
+        render_chapter(chapter, index,
+                       Opener(doc, index, _chapter_label(doc, index + 1),
+                              chapter.get('title') or ''))
+
     story.append(Spacer(1, 26))
     story.append(Paragraph(' '.join((front.get('end_text') or doc.words.get('end') or 'THE END').upper()), caps))
+
+    for index, extra in enumerate(extras):
+        render_chapter(extra, index,
+                       ExtraOpener(doc, index, extra.get('title') or ''))
 
     following = front.get('next') or {}
     if following.get('title'):
