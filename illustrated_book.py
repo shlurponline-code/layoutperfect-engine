@@ -408,6 +408,158 @@ class BlankPage(FrontPage):
         FrontPage.__init__(self, doc, lambda canvas, width, height: None, 'front')
 
 
+class LetterGrid(Flowable):
+    """A word search: letters in ruled cells, with the word list beneath.
+
+    The grid is generated from the book's own word list, so every language
+    edition sets its own puzzle and no picture file is needed.
+    """
+
+    def __init__(self, doc, rows, words=None):
+        Flowable.__init__(self)
+        self.doc = doc
+        self.rows = [str(row) for row in (rows or []) if row]
+        self.words = [str(word) for word in (words or []) if word]
+        self.cols = max([len(row) for row in self.rows] or [0])
+        self.cell = 20.0
+        self.grid_h = 0.0
+        self.words_h = 0.0
+
+    def _list_cols(self):
+        return 3 if len(self.words) > 6 else 2
+
+    def _list_rows(self):
+        cols = self._list_cols()
+        return (len(self.words) + cols - 1) // cols
+
+    def wrap(self, avail_width, avail_height):
+        self.width = avail_width
+        if not self.rows or not self.cols:
+            self.height = 0
+            return self.width, 0
+        self.cell = min(avail_width / float(self.cols), 26.0)
+        self.grid_h = self.cell * len(self.rows)
+        self.words_h = 0.0
+        if self.words:
+            self.words_h = self._list_rows() * 13.0 + 20.0
+        self.height = self.grid_h + self.words_h
+        return self.width, self.height
+
+    def draw(self):
+        canvas = self.canv
+        self.doc.page_marks.setdefault(canvas.getPageNumber(), 'body')
+        size = self.cell
+        font_size = size * 0.44
+        left = (self.width - size * self.cols) / 2.0
+        bottom = self.words_h
+        canvas.setStrokeColor(C_RULE)
+        canvas.setLineWidth(0.4)
+        canvas.setFillColor(C_BODY)
+        for r, row in enumerate(self.rows):
+            y = bottom + (len(self.rows) - 1 - r) * size
+            for c in range(self.cols):
+                x = left + c * size
+                canvas.rect(x, y, size, size, stroke=1, fill=0)
+                if c < len(row) and row[c].strip():
+                    canvas.setFont(FONT_B, font_size)
+                    canvas.drawCentredString(x + size / 2.0, y + size * 0.34, row[c])
+        if self.words:
+            cols = self._list_cols()
+            rows = self._list_rows()
+            col_w = self.width / float(cols)
+            canvas.setFont(FONT, 8.4)
+            canvas.setFillColor(C_MUTED)
+            for i, word in enumerate(self.words):
+                col = i // rows
+                row_i = i % rows
+                canvas.drawCentredString(col * col_w + col_w / 2.0,
+                                         self.words_h - 24.0 - row_i * 13.0, word)
+
+
+class FormPage(Flowable):
+    """A form to write on: a label, then ruled lines, for each field."""
+
+    def __init__(self, doc, fields, intro=''):
+        Flowable.__init__(self)
+        self.doc = doc
+        self.fields = fields or []
+        self.intro = intro or ''
+
+    def wrap(self, avail_width, avail_height):
+        self.width = avail_width
+        height = 0.0
+        if self.intro:
+            height += 14.0 * max(1, len(_wrap(self.intro, FONT_I, 9.5, avail_width))) + 8.0
+        for field in self.fields:
+            lines = max(1, int(field.get('lines') or 1))
+            height += 20.0 + lines * 21.0 + 8.0
+        self.height = height
+        return self.width, self.height
+
+    def draw(self):
+        canvas = self.canv
+        self.doc.page_marks.setdefault(canvas.getPageNumber(), 'body')
+        y = self.height
+        if self.intro:
+            canvas.setFont(FONT_I, 9.5)
+            canvas.setFillColor(C_MUTED)
+            for line in _wrap(self.intro, FONT_I, 9.5, self.width):
+                y -= 14.0
+                canvas.drawString(0, y, line)
+            y -= 8.0
+        for field in self.fields:
+            lines = max(1, int(field.get('lines') or 1))
+            label = str(field.get('label') or '').upper()
+            y -= 15.0
+            canvas.setFont(FONT_B, 8.0)
+            canvas.setFillColor(C_HEAD)
+            canvas.drawString(0, y, label)
+            y -= 5.0
+            canvas.setStrokeColor(C_RULE)
+            canvas.setLineWidth(0.5)
+            for _ in range(lines):
+                y -= 21.0
+                canvas.line(0, y, self.width, y)
+            y -= 8.0
+
+
+class DrawFrame(Flowable):
+    """A dashed frame to draw in, with one line of instruction above it."""
+
+    def __init__(self, doc, text=''):
+        Flowable.__init__(self)
+        self.doc = doc
+        self.text = text or ''
+        self.caption_h = 0.0
+
+    def wrap(self, avail_width, avail_height):
+        self.width = avail_width
+        caption = _wrap(self.text, FONT_I, 9.5, avail_width) if self.text else []
+        self.caption_h = len(caption) * 14.0 + (10.0 if caption else 0.0)
+        self.height = min(max(avail_height - 2.0, 220.0),
+                          self.caption_h + avail_width * 0.95)
+        return self.width, self.height
+
+    def draw(self):
+        canvas = self.canv
+        self.doc.page_marks.setdefault(canvas.getPageNumber(), 'body')
+        top = self.height
+        if self.text:
+            canvas.setFont(FONT_I, 9.5)
+            canvas.setFillColor(C_MUTED)
+            y = top - 4.0
+            for line in _wrap(self.text, FONT_I, 9.5, self.width):
+                canvas.drawString(0, y, line)
+                y -= 14.0
+            top = y - 6.0
+        canvas.saveState()
+        canvas.setDash([3, 3], 0)
+        canvas.setLineWidth(0.7)
+        canvas.setStrokeColor(C_BOX_LINE)
+        canvas.roundRect(0, 0, self.width, top, 6, stroke=1, fill=0)
+        canvas.restoreState()
+
+
 class Doc(BaseDocTemplate):
     def __init__(self, target, trim_width, trim_height, top, bottom, side):
         BaseDocTemplate.__init__(
@@ -631,6 +783,20 @@ def _story(doc, payload, toc_pages):
                 story.append(Art(doc, slot, art_kind,
                                  segment.get('description') or '',
                                  artwork.get(slot) or ''))
+                story.append(Spacer(1, 10))
+                paragraphs = 0
+            elif kind == 'grid':
+                story.append(LetterGrid(doc, segment.get('rows') or [],
+                                        segment.get('words') or []))
+                story.append(Spacer(1, 10))
+                paragraphs = 0
+            elif kind == 'form':
+                story.append(FormPage(doc, segment.get('fields') or [],
+                                      segment.get('intro') or ''))
+                story.append(Spacer(1, 10))
+                paragraphs = 0
+            elif kind == 'frame':
+                story.append(DrawFrame(doc, segment.get('text') or ''))
                 story.append(Spacer(1, 10))
                 paragraphs = 0
             elif kind == 'break':
