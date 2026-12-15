@@ -294,12 +294,196 @@ def other_books_rows(cfg, language="en_GB"):
         title = str((book or {}).get("title") or "").strip()
         if not title:
             continue
-        subtitle = str(book.get("subtitle") or "").strip()
-        isbn = str(book.get("isbn") or "").strip()
-        label = ISBN_LABEL[_language(language)]
-        meta = " · ".join(part for part in [subtitle, (label + " " + isbn) if isbn else ""] if part)
-        rows.append({"title": title, "meta": meta})
+        rows.append(
+            {
+                "title": title,
+                "subtitle": str(book.get("subtitle") or "").strip(),
+                "isbn": str(book.get("isbn") or "").strip(),
+                "cover": str(book.get("cover_url") or "").strip(),
+            }
+        )
     return rows[:8]
+
+
+EBOOK_RATIO = 1.6  # an ebook cover is 1:1.6, the shape these thumbnails keep
+
+
+def _cover_reader(url):
+    """One entry's cover, fetched once, or None when it cannot be read."""
+    url = str(url or "").strip()
+    if not url:
+        return None
+    try:
+        import urllib.request
+
+        request = urllib.request.Request(
+            url, headers={"User-Agent": "LayoutPerfectEngine/1.0"}
+        )
+        with urllib.request.urlopen(request, timeout=30) as response:
+            data = response.read()
+        if not data:
+            return None
+        buffer = io.BytesIO(data)
+        reader = ImageReader(buffer)
+        reader.getSize()
+        return (reader, buffer)
+    except Exception:
+        return None
+
+
+def _draw_other_book(c, row, index, top, row_height, margin, text_w, label, cover):
+    """One title: its cover on one side, its box on the other, alternating."""
+    gap = 12.0
+    box_h = row_height - 10.0
+    bottom = top - 10.0 - box_h
+    cover_h = min(box_h, 1.62 * inch)
+    cover_w = cover_h / EBOOK_RATIO
+
+    if index % 2 == 0:
+        cover_x = margin
+        box_x = margin + cover_w + gap
+    else:
+        cover_x = margin + text_w - cover_w
+        box_x = margin
+    box_w = text_w - cover_w - gap
+    cover_y = bottom + (box_h - cover_h) / 2.0
+
+    if cover is not None:
+        reader, _buffer = cover
+        try:
+            px_w, px_h = reader.getSize()
+        except Exception:
+            px_w, px_h = 0, 0
+        if px_w and px_h:
+            fit_h = min(cover_h, cover_w * (float(px_h) / float(px_w)))
+            fit_w = fit_h * (float(px_w) / float(px_h))
+            c.drawImage(
+                reader,
+                cover_x + (cover_w - fit_w) / 2.0,
+                cover_y + (cover_h - fit_h) / 2.0,
+                width=fit_w,
+                height=fit_h,
+                mask="auto",
+            )
+    else:
+        # No cover supplied: a framed initial keeps the page's rhythm.
+        initial = (row["title"][:1] or "?").upper()
+        c.setFont(_font(initial, "SanB"), 22)
+        c.setFillColor(C_GOLD_SOFT)
+        c.drawCentredString(cover_x + cover_w / 2.0, cover_y + cover_h / 2.0 - 8, initial)
+    c.setStrokeColor(C_GOLD_SOFT)
+    c.setLineWidth(0.5)
+    c.rect(cover_x, cover_y, cover_w, cover_h, stroke=1, fill=0)
+
+    # The box: title, then subtitle, then the ISBN, in the opposite column.
+    c.setStrokeColor(C_GOLD_SOFT)
+    c.roundRect(box_x, bottom, box_w, box_h, 2.5, stroke=1, fill=0)
+
+    inner = 9.0
+    text_left = box_x + inner
+    text_width = box_w - 2 * inner
+    title_size = 9.6
+    subtitle_size = 8.4
+    isbn_size = 7.6
+
+    title_lines = _wrap(row["title"], title_size, text_width, "SanB")[:3]
+    subtitle_lines = (
+        _wrap(row["subtitle"], subtitle_size, text_width, "SanI")[:2]
+        if row["subtitle"]
+        else []
+    )
+    isbn_text = (label + " " + row["isbn"]) if row["isbn"] else ""
+
+    block_h = len(title_lines) * (title_size + 3.0)
+    if subtitle_lines:
+        block_h += len(subtitle_lines) * (subtitle_size + 2.4) + 2.0
+    if isbn_text:
+        block_h += isbn_size + 7.0
+
+    y = bottom + box_h / 2.0 + block_h / 2.0 - title_size
+    for line in title_lines:
+        c.setFont(_font(line, "SanB"), title_size)
+        c.setFillColor(C_INK)
+        c.drawString(text_left, y, line)
+        y -= title_size + 3.0
+    if subtitle_lines:
+        y -= 2.0
+        for line in subtitle_lines:
+            c.setFont(_font(line, "SanI"), subtitle_size)
+            c.setFillColor(C_BODY)
+            c.drawString(text_left, y, line)
+            y -= subtitle_size + 2.4
+    if isbn_text:
+        y -= 5.0
+        _draw_tracked(
+            c, isbn_text, _font(isbn_text, "SanB"), isbn_size, 0.6, C_GOLD, text_left, y
+        )
+
+
+def _other_books_pdf(rows, page_w, page_h, language, path):
+    """Four titles to a page, each cover and box alternating down the page."""
+    heading = OTHER_BOOKS_STRINGS[_language(language)]
+    label = ISBN_LABEL[_language(language)]
+    per_page = 4
+    margin = min(0.8 * inch, page_w * 0.13)
+    text_w = page_w - 2 * margin
+    footer_y = margin * 0.55
+    covers = [_cover_reader(row.get("cover")) for row in rows]
+
+    c = cv.Canvas(path, pagesize=(page_w, page_h))
+    heading_baseline = page_h - margin - 26
+
+    def masthead():
+        brand = "D&H PUBLISHING INTERNATIONAL"
+        _draw_tracked_centre(
+            c, brand, _font(brand, "SanB"), 6.6, 2.6, C_MUTED, page_h - margin, page_w / 2
+        )
+        _ornament(c, page_w / 2, page_h - margin - 10, 40)
+
+    def colophon():
+        imprint = "D&H PUBLISHING INTERNATIONAL LTD"
+        _draw_tracked_centre(
+            c, imprint, _font(imprint, "SanB"), 5.6, 1.7, C_MUTED, footer_y, page_w / 2
+        )
+
+    top_first = heading_baseline - 26
+    top_rest = page_h - margin - 24
+    floor = footer_y + 22
+
+    for start in range(0, len(rows), per_page):
+        chunk = rows[start : start + per_page]
+        if start:
+            c.showPage()
+        masthead()
+        colophon()
+        if start == 0:
+            _draw_tracked_centre(
+                c,
+                heading,
+                _font(heading, "SanB"),
+                9.2,
+                1.5,
+                C_INK,
+                heading_baseline,
+                page_w / 2,
+            )
+        top = top_first if start == 0 else top_rest
+        row_height = (top - floor) / float(per_page)
+        for offset, row in enumerate(chunk):
+            position = start + offset
+            _draw_other_book(
+                c,
+                row,
+                position,
+                top - offset * row_height,
+                row_height,
+                margin,
+                text_w,
+                label,
+                covers[position],
+            )
+    c.save()
+    return path
 
 
 def append_back_matter(pdf_path, trim_width, trim_height, cfg=None, language="en_GB"):
@@ -388,14 +572,6 @@ def append_back_matter(pdf_path, trim_width, trim_height, cfg=None, language="en
         height = header_size + 8 + len(lines) * leading + 10 + box_h
         measured.append((height, lines))
 
-    if rows:
-        other_height = header_size + 10
-        for row in rows:
-            other_height += row_title_size + 4
-            if row["meta"]:
-                other_height += row_meta_size + 3.5
-            other_height += 7.0
-        measured.append((other_height, None))
 
     gap = 24.0
     total = sum(item[0] for item in measured) + gap * (len(measured) - 1)
@@ -442,29 +618,22 @@ def append_back_matter(pdf_path, trim_width, trim_height, cfg=None, language="en
             y -= 9
             y = link_box(page_w / 2, y, url, qr)
             continue
-        # Other books by this author: a heading, then one centred entry each.
-        _draw_tracked_centre(c, other_heading, _font(other_heading, "SanB"), header_size, 1.5, C_INK, y, page_w / 2)
-        y -= header_size + 10
-        for row in rows:
-            title_font = _font(row["title"], "SanB")
-            c.setFont(title_font, row_title_size)
-            c.setFillColor(C_INK)
-            c.drawCentredString(page_w / 2, y, _fit(row["title"], title_font, row_title_size, text_w))
-            y -= row_title_size + 4
-            if row["meta"]:
-                meta_font = _font(row["meta"], "SanI")
-                c.setFont(meta_font, row_meta_size)
-                c.setFillColor(C_MUTED)
-                c.drawCentredString(page_w / 2, y, _fit(row["meta"], meta_font, row_meta_size, text_w))
-                y -= row_meta_size + 3.5
-            y -= 7.0
 
     c.save()
 
     writer = PdfWriter(clone_from=PdfReader(pdf_path))
-    if len(writer.pages) % 2 == 1:
-        writer.add_blank_page(width=page_w, height=page_h)
-    writer.append(PdfReader(side_path))
+    if blocks or barcode:
+        # The links page always lands on a recto.
+        if len(writer.pages) % 2 == 1:
+            writer.add_blank_page(width=page_w, height=page_h)
+        writer.append(PdfReader(side_path))
+    if rows:
+        # The author's other titles get a recto of their own, four to a page.
+        books_path = pdf_path.replace(".pdf", "_otherbooks.pdf")
+        _other_books_pdf(rows, page_w, page_h, language, books_path)
+        if len(writer.pages) % 2 == 1:
+            writer.add_blank_page(width=page_w, height=page_h)
+        writer.append(PdfReader(books_path))
     with open(pdf_path, "wb") as handle:
         writer.write(handle)
     return side_path
