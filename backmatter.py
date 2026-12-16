@@ -298,6 +298,8 @@ def other_books_rows(cfg, language="en_GB"):
             {
                 "title": title,
                 "subtitle": str(book.get("subtitle") or "").strip(),
+                "author": str(book.get("author") or "").strip(),
+                "series": str(book.get("series") or "").strip(),
                 "isbn": str(book.get("isbn") or "").strip(),
                 "cover": str(book.get("cover_url") or "").strip(),
             }
@@ -387,10 +389,11 @@ def _draw_other_book(c, row, index, top, row_height, margin, text_w, label, cove
     isbn_size = 7.6
 
     title_lines = _wrap(row["title"], title_size, text_width, "SanB")[:3]
+    # A title with no subtitle shows the series it belongs to, so the line under
+    # the title is never empty when the shelf knows where the book sits.
+    secondary = str(row.get("subtitle") or row.get("series") or "").strip()
     subtitle_lines = (
-        _wrap(row["subtitle"], subtitle_size, text_width, "SanI")[:2]
-        if row["subtitle"]
-        else []
+        _wrap(secondary, subtitle_size, text_width, "SanI")[:2] if secondary else []
     )
     isbn_text = (label + " " + row["isbn"]) if row["isbn"] else ""
 
@@ -425,6 +428,10 @@ def _other_books_pdf(rows, page_w, page_h, language, path):
     heading = OTHER_BOOKS_STRINGS[_language(language)]
     label = ISBN_LABEL[_language(language)]
     per_page = 4
+    # One author across every title: print the name, so the page belongs to
+    # someone rather than to a pronoun.
+    authors = {row.get("author", "") for row in rows if row.get("author")}
+    author_line = next(iter(authors)) if len(authors) == 1 else ""
     margin = min(0.8 * inch, page_w * 0.13)
     text_w = page_w - 2 * margin
     footer_y = margin * 0.55
@@ -446,7 +453,7 @@ def _other_books_pdf(rows, page_w, page_h, language, path):
             c, imprint, _font(imprint, "SanB"), 5.6, 1.7, C_MUTED, footer_y, page_w / 2
         )
 
-    top_first = heading_baseline - 26
+    top_first = heading_baseline - (38 if author_line else 26)
     top_rest = page_h - margin - 24
     floor = footer_y + 22
 
@@ -467,15 +474,31 @@ def _other_books_pdf(rows, page_w, page_h, language, path):
                 heading_baseline,
                 page_w / 2,
             )
+            if author_line:
+                _draw_tracked_centre(
+                    c,
+                    author_line.upper(),
+                    _font(author_line, "SanB"),
+                    7.2,
+                    1.2,
+                    C_GOLD,
+                    heading_baseline - 13,
+                    page_w / 2,
+                )
         top = top_first if start == 0 else top_rest
-        row_height = (top - floor) / float(per_page)
+        # Rows share the page but never grow past a comfortable thumbnail: one
+        # or two titles sit at the top instead of being stretched down it.
+        count = len(chunk)
+        pitch_gap = 16.0
+        box_h = min(1.85 * inch, (top - floor - pitch_gap * (count - 1)) / float(count))
+        row_height = box_h + 10.0
         for offset, row in enumerate(chunk):
             position = start + offset
             _draw_other_book(
                 c,
                 row,
                 position,
-                top - offset * row_height,
+                top - offset * (box_h + pitch_gap),
                 row_height,
                 margin,
                 text_w,
