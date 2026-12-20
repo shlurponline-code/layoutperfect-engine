@@ -96,6 +96,9 @@ class TypesetRequest(BaseModel):
     # One printed page for a retail, travel or club partner: a gift plate at
     # the front, or a promotional page after the back matter.
     partner_page: dict = Field(default_factory=dict)
+    # Advertiser page: up to four equal advert boxes, a quarter of the page
+    # each, after the back matter or as a front plate.
+    advert_page: dict = Field(default_factory=dict)
 
 
 class TypesetResponse(BaseModel):
@@ -475,6 +478,17 @@ def typeset(req: TypesetRequest):
                 verify_font_embedding(output_path)
         except Exception as partner_error:
             print('Partner page skipped: ' + str(partner_error))
+
+        # Advertiser page — up to four equal advert images, two across the top
+        # and two across the bottom. Appended after the partner page at the
+        # back, or merged ahead of the book as a front plate.
+        try:
+            if req.advert_page and req.advert_page.get('enabled'):
+                from adverts_page import apply_adverts_page
+                apply_adverts_page(output_path, req.trim_width, req.trim_height, req.advert_page)
+                verify_font_embedding(output_path)
+        except Exception as adverts_error:
+            print('Adverts page skipped: ' + str(adverts_error))
 
         # Count actual pages from the generated PDF
         from pypdf import PdfReader
