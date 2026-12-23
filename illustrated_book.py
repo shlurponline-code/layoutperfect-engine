@@ -1006,6 +1006,21 @@ def assemble_illustrated_book(payload):
     finally:
         os.remove(check_path)
 
+    # OTHER version: the very last step is the blank final page.
+    if payload.get('require_blank_last_page'):
+        from typeset_engine import ensure_blank_last_page
+        handle, blank_path = tempfile.mkstemp(suffix='.pdf')
+        os.close(handle)
+        try:
+            with open(blank_path, 'wb') as out:
+                out.write(pdf_bytes)
+            page_count, _added = ensure_blank_last_page(
+                blank_path, trim_width * inch, trim_height * inch)
+            with open(blank_path, 'rb') as blank_in:
+                pdf_bytes = blank_in.read()
+        finally:
+            os.remove(blank_path)
+
     spine = page_count * float(payload.get('spine_per_page') or 0.002252)
     words = sum(len((segment.get('text') or '').split())
                 for chapter in (payload.get('chapters') or [])
