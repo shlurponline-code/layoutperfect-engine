@@ -471,6 +471,8 @@ def typeset(req: TypesetRequest):
         # is built. A failure there must never lose the typeset book, but the
         # reader is told the page was left out.
         page_warnings = []
+        partner_front_merged = False
+        adverts_front_merged = False
 
         try:
             if req.back_matter and req.back_matter.get('enabled'):
@@ -486,7 +488,9 @@ def typeset(req: TypesetRequest):
         try:
             if req.partner_page and req.partner_page.get('enabled'):
                 from partner_page import apply_partner_page
-                apply_partner_page(output_path, req.trim_width, req.trim_height, req.partner_page, req.language)
+                merged = apply_partner_page(output_path, req.trim_width, req.trim_height, req.partner_page, req.language)
+                if merged and str(req.partner_page.get('placement') or 'front') == 'front':
+                    partner_front_merged = True
                 verify_font_embedding(output_path)
         except Exception as partner_error:
             print('Partner page skipped: ' + str(partner_error))
@@ -498,7 +502,9 @@ def typeset(req: TypesetRequest):
         try:
             if req.advert_page and req.advert_page.get('enabled'):
                 from adverts_page import apply_adverts_page
-                apply_adverts_page(output_path, req.trim_width, req.trim_height, req.advert_page)
+                merged = apply_adverts_page(output_path, req.trim_width, req.trim_height, req.advert_page)
+                if merged and str(req.advert_page.get('placement') or 'back') == 'front':
+                    adverts_front_merged = True
                 verify_font_embedding(output_path)
         except Exception as adverts_error:
             print('Adverts page skipped: ' + str(adverts_error))
@@ -513,9 +519,9 @@ def typeset(req: TypesetRequest):
         # A partner or advert page placed at the front shifts physical pages by
         # two without changing the printed page numbers.
         page_offset = 0
-        if req.partner_page and req.partner_page.get('enabled') and str(req.partner_page.get('placement') or 'front') == 'front':
+        if partner_front_merged:
             page_offset += 2
-        if req.advert_page and req.advert_page.get('enabled') and str(req.advert_page.get('placement') or 'back') == 'front':
+        if adverts_front_merged:
             page_offset += 2
         toc_entries = getattr(builder, 'toc_entries', None) or []
         toc_pages = getattr(builder, 'toc_pages', None)
