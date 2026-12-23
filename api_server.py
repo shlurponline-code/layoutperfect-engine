@@ -499,7 +499,7 @@ def typeset(req: TypesetRequest):
         # OTHER version: the very last step is the blank final page, after all
         # back matter, adverts and partner pages.
         if req.require_blank_last_page:
-            ensure_blank_last_page(output_path, PAGE_W, PAGE_H)
+            engine.ensure_blank_last_page(output_path, PAGE_W, PAGE_H)
 
         # Contents check: every entry's heading must really be on the page listed.
         # A partner or advert page placed at the front shifts physical pages by
@@ -511,9 +511,9 @@ def typeset(req: TypesetRequest):
             page_offset += 2
         toc_entries = getattr(builder, 'toc_entries', None) or []
         toc_pages = getattr(builder, 'toc_pages', None)
-        problems = verify_toc_pages(output_path, toc_entries, toc_pages, offset=page_offset)
+        problems = engine.verify_toc_pages(output_path, toc_entries, toc_pages, offset=page_offset)
         if problems:
-            raise RuntimeError('Contents check failed: ' + format_toc_problems(problems))
+            raise RuntimeError('Contents check failed: ' + engine.format_toc_problems(problems))
 
         # Count actual pages from the generated PDF
         from pypdf import PdfReader
