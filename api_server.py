@@ -467,6 +467,11 @@ def typeset(req: TypesetRequest):
 
         # Back-matter links page â appended after the interior so it works for
         # every template. A failure here must never lose the typeset book.
+        # Extra pages (back matter, partner, adverts) are merged after the book
+        # is built. A failure there must never lose the typeset book, but the
+        # reader is told the page was left out.
+        page_warnings = []
+
         try:
             if req.back_matter and req.back_matter.get('enabled'):
                 from backmatter import append_back_matter
@@ -474,6 +479,7 @@ def typeset(req: TypesetRequest):
                 verify_font_embedding(output_path)
         except Exception as back_matter_error:
             print('Back-matter page skipped: ' + str(back_matter_error))
+            page_warnings.append('The back-matter page was left out: ' + str(back_matter_error))
 
         # Partner page — one page for a retail, travel or club partner. A front
         # plate is merged ahead of the book, a promo after the back matter.
@@ -484,6 +490,7 @@ def typeset(req: TypesetRequest):
                 verify_font_embedding(output_path)
         except Exception as partner_error:
             print('Partner page skipped: ' + str(partner_error))
+            page_warnings.append('The partner page was left out: ' + str(partner_error))
 
         # Advertiser page — up to four equal advert images, two across the top
         # and two across the bottom. Appended after the partner page at the
@@ -495,6 +502,7 @@ def typeset(req: TypesetRequest):
                 verify_font_embedding(output_path)
         except Exception as adverts_error:
             print('Adverts page skipped: ' + str(adverts_error))
+            page_warnings.append('The advertiser page was left out: ' + str(adverts_error))
 
         # OTHER version: the very last step is the blank final page, after all
         # back matter, adverts and partner pages.
@@ -520,7 +528,7 @@ def typeset(req: TypesetRequest):
         reader = PdfReader(output_path)
         page_count = len(reader.pages)
 
-        warnings = []
+        warnings = list(page_warnings)
         if not str(req.isbn or '').strip():
             warnings.append('No ISBN was supplied for this format — the ISBN line was left off the copyright page.')
         if getattr(builder, 'heading_warning', ''):
