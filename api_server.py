@@ -70,6 +70,8 @@ class TypesetRequest(BaseModel):
     section_separator: str = Field(default="dots3")
     chapter_start: str = Field(default="recto")
     include_index: bool = Field(default=False)
+    isbn: str = Field(default="", description="ISBN for the format being produced")
+    require_blank_last_page: bool = Field(default=False)
 
     # Author Central back page
     add_author_central_page: bool = Field(default=False)
@@ -115,6 +117,7 @@ class TypesetResponse(BaseModel):
     epub_filename: str = Field(default="")
     block_types: str = Field(default="")
     toc_title: str = Field(default="")
+    warnings: list = Field(default_factory=list)
 
 
 class EpubRequest(BaseModel):
@@ -212,7 +215,7 @@ def append_author_central_page(pdf_path, trim_width, trim_height, author_central
 
     # Create the Author Central page
     ac_path = pdf_path.replace(".pdf", "_author_central.pdf")
-    c = cv.Canvas(ac_path, pagesize=(PAGE_W, PAGE_H))
+    c = cv.Canvas(ac_path, pagesize=(PAGE_W, PAGE_H), initialFontName="Gar")
 
     # Copy follows the manuscript's language
     heading = get_front_text(language, "ac_heading")
@@ -432,7 +435,8 @@ def typeset(req: TypesetRequest):
 
         # Route to the correct builder based on template
         if req.template == 'portrait':
-            builder = BookBuilder(md_path, output_path, language=req.language)
+            builder = BookBuilder(md_path, output_path, language=req.language,
+                                  isbn=req.isbn)
         else:
             builder = GenericBookBuilder(
                 md_path, output_path,
@@ -443,7 +447,9 @@ def typeset(req: TypesetRequest):
                 language=req.language,
                 template=req.template,
                 interior_overrides=req.interior,
+                isbn=req.isbn,
             )
+        builder.chapter_start = req.chapter_start or 'recto'
         
         block_types = ",".join(b.get('type','?') for b in builder.blocks)
         print(f"BLOCK_TYPES: {block_types}")
@@ -490,10 +496,33 @@ def typeset(req: TypesetRequest):
         except Exception as adverts_error:
             print('Adverts page skipped: ' + str(adverts_error))
 
+        # OTHER version: the very last step is the blank final page, after all
+        # back matter, adverts and partner pages.
+        if req.require_blank_last_page:
+            ensure_blank_last_page(output_path, PAGE_W, PAGE_H)
+
+        # Contents check: every entry's heading must really be on the page listed.
+        # A partner or advert page placed at the front shifts physical pages by
+        # two without changing the printed page numbers.
+        page_offset = 0
+        if req.partner_page and req.partner_page.get('enabled') and str(req.partner_page.get('placement') or 'front') == 'front':
+            page_offset += 2
+        if req.advert_page and req.advert_page.get('enabled') and str(req.advert_page.get('placement') or 'back') == 'front':
+            page_offset += 2
+        toc_entries = getattr(builder, 'toc_entries', None) or []
+        toc_pages = getattr(builder, 'toc_pages', None)
+        problems = verify_toc_pages(output_path, toc_entries, toc_pages, offset=page_offset)
+        if problems:
+            raise RuntimeError('Contents check failed: ' + format_toc_problems(problems))
+
         # Count actual pages from the generated PDF
         from pypdf import PdfReader
         reader = PdfReader(output_path)
         page_count = len(reader.pages)
+
+        warnings = []
+        if not str(req.isbn or '').strip():
+            warnings.append('No ISBN was supplied for this format — the ISBN line was left off the copyright page.')
 
         # Quality pass: Gutter validation for KDP compliance
         gutter_valid = True
@@ -558,7 +587,8 @@ def typeset(req: TypesetRequest):
             spine_width_mm=round(spine_mm, 1),
             word_count=word_count,
             file_size_bytes=file_size,
-            message=f"Typeset complete: {page_count} pages at {req.trim_width} x {req.trim_height} inches" + (f" | WARNING: {gutter_msg}" if not gutter_valid else ""),
+            message=f"Typeset complete: {page_count} pages at {req.trim_width} x {req.trim_height} inches" + (f" | WARNING: {gutter_msg}" if not gutter_valid else "") + "".join(f" | WARNING: {w}" for w in warnings),
+            warnings=warnings,
             pdf_base64=pdf_base64,
             filename=filename,
             epub_base64=epub_b64,
