@@ -454,12 +454,13 @@ def _render_offer(c, page_w, page_h, cfg, accent, logo, image):
 def _page_pdf(pdf_path, page_w, page_h, cfg):
     side_path = pdf_path.replace(".pdf", "_partner.pdf")
     c = cv.Canvas(side_path, pagesize=(page_w, page_h), initialFontName="Gar")
-    # Invisible marker so the file check can recognise a partner page.
-    c.saveState()
-    c.setFont("Gar", 1)
-    c.setTextRenderMode(3)
-    c.drawString(4, 4, "LP:PARTNER_PAGE")
-    c.restoreState()
+    # Invisible marker so the file check can recognise a partner page. The
+    # render mode lives on the text object, not the canvas.
+    marker = c.beginText(4, 4)
+    marker.setFont("Gar", 1)
+    marker.setTextRenderMode(3)
+    marker.textOut("LP:PARTNER_PAGE")
+    c.drawText(marker)
     layout = str(cfg.get("layout") or "gift").strip().lower()
     accent = _safe_colour(cfg.get("accent"))
     logo = _fetch_image(cfg.get("logo_url"))
