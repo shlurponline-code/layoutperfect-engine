@@ -782,6 +782,7 @@ class IllustratedRequest(BaseModel):
     artwork: dict = Field(default_factory=dict)
     language: str = Field(default="en_GB")
     back_matter: dict = Field(default_factory=dict)
+    require_blank_last_page: bool = Field(default=False)
 
 
 @app.post("/illustrated/typeset")
