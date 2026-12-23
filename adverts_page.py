@@ -16,7 +16,7 @@ from reportlab.lib.pagesizes import inch
 from reportlab.pdfgen import canvas as cv
 from pypdf import PdfReader, PdfWriter
 
-from partner_page import _cover_image, _fetch_image
+from partner_page import _cover_image, _fetch_image, _register_serifs
 
 # The safe area: 0.5" in from every trim edge, and a 0.15" gutter between the
 # four boxes. src/lib/advertPage.js mirrors these numbers for the editor's
@@ -59,7 +59,8 @@ def _advert_urls(cfg):
 
 def _page_pdf(pdf_path, page_w, page_h, cfg):
     side_path = pdf_path.replace(".pdf", "_adverts.pdf")
-    c = cv.Canvas(side_path, pagesize=(page_w, page_h))
+    _register_serifs()
+    c = cv.Canvas(side_path, pagesize=(page_w, page_h), initialFontName="Gar")
     urls = _advert_urls(cfg)
     for slot, url in zip(advert_boxes(page_w, page_h), urls):
         x, y, width, height = slot
