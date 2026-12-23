@@ -100,10 +100,13 @@ def apply_adverts_page(pdf_path, trim_width, trim_height, cfg=None):
     if placement == "front":
         # Front: the advert page, a blank verso, then the book. Two extra
         # pages keep the original recto/verso parity.
-        writer = PdfWriter()
-        writer.append(PdfReader(side_path))
-        writer.add_blank_page(width=page_w, height=page_h)
-        writer.append(PdfReader(pdf_path))
+        # Start from the book so its bookmarks and heading tags survive.
+        front = PdfWriter()
+        front.append(PdfReader(side_path))
+        front.add_blank_page(width=page_w, height=page_h)
+        writer = PdfWriter(clone_from=PdfReader(pdf_path))
+        for n in (1, 0):
+            writer.insert_page(front.pages[n], 0)
     else:
         writer = PdfWriter(clone_from=PdfReader(pdf_path))
         if len(writer.pages) % 2 == 1:
