@@ -200,7 +200,9 @@ def _qr_reader(url):
             version=None,
             error_correction=qrcode.constants.ERROR_CORRECT_M,
             box_size=10,
-            border=1,
+            # Standard 4-module quiet zone so there is clear white space on
+            # every side of the QR code.
+            border=4,
         )
         qr.add_data(url)
         qr.make(fit=True)
@@ -437,7 +439,7 @@ def _other_books_pdf(rows, page_w, page_h, language, path):
     footer_y = margin * 0.55
     covers = [_cover_reader(row.get("cover")) for row in rows]
 
-    c = cv.Canvas(path, pagesize=(page_w, page_h))
+    c = cv.Canvas(path, pagesize=(page_w, page_h), initialFontName="San")
     heading_baseline = page_h - margin - 26
 
     def masthead():
@@ -445,7 +447,8 @@ def _other_books_pdf(rows, page_w, page_h, language, path):
         _draw_tracked_centre(
             c, brand, _font(brand, "SanB"), 6.6, 2.6, C_MUTED, page_h - margin, page_w / 2
         )
-        _ornament(c, page_w / 2, page_h - margin - 10, 40)
+        _ornament(c, page_w / 2, page_h - margin - 10,
+                  min(40.0, max(10.0, text_w / 2.0 - 4.0)))
 
     def colophon():
         imprint = "D&H PUBLISHING INTERNATIONAL LTD"
@@ -530,12 +533,13 @@ def append_back_matter(pdf_path, trim_width, trim_height, cfg=None, language="en
     header_size = 9.2
     body_size = 8.6
     leading = body_size + 3.8
-    box_h = max(qr_size + 14, 32.0)
+    # Clear white space on every side of the QR code inside its box.
+    box_h = max(qr_size + 20, 32.0)
     row_title_size = 9.6
     row_meta_size = 8.2
 
     side_path = pdf_path.replace(".pdf", "_backmatter.pdf")
-    c = cv.Canvas(side_path, pagesize=(page_w, page_h))
+    c = cv.Canvas(side_path, pagesize=(page_w, page_h), initialFontName="San")
 
     footer_y = margin * 0.5
     block_top = page_h - margin - 30
@@ -547,7 +551,8 @@ def append_back_matter(pdf_path, trim_width, trim_height, cfg=None, language="en
     def masthead():
         brand = "D&H PUBLISHING INTERNATIONAL"
         _draw_tracked_centre(c, brand, _font(brand, "SanB"), 6.6, 2.6, C_MUTED, page_h - margin, page_w / 2)
-        _ornament(c, page_w / 2, page_h - margin - 10, 40)
+        _ornament(c, page_w / 2, page_h - margin - 10,
+                  min(40.0, max(10.0, text_w / 2.0 - 4.0)))
 
     def colophon():
         c.setStrokeColor(C_GOLD_SOFT)
@@ -566,8 +571,8 @@ def append_back_matter(pdf_path, trim_width, trim_height, cfg=None, language="en
             while label and pdfmetrics.stringWidth(label + "...", font, size) > max_label:
                 label = label[:-1]
             label = label.rstrip() + "..."
-        pad = 8.0
-        gap = 9.0 if qr is not None else 0.0
+        pad = 10.0
+        gap = 12.0 if qr is not None else 0.0
         qr_w = qr_size if qr is not None else 0.0
         label_w = max(pdfmetrics.stringWidth(label, font, size), 34.0)
         width = pad * 2 + qr_w + gap + label_w
@@ -626,7 +631,11 @@ def append_back_matter(pdf_path, trim_width, trim_height, cfg=None, language="en
                 start_page()
                 y = block_top
             else:
-                _ornament(c, page_w / 2, y + gap / 2.0 - 3, 24)
+                # The ornament stays inside the text area and keeps clear of
+                # the QR code in the box above it.
+                orn_half = min(24.0, max(8.0, text_w / 2.0 - 4.0))
+                orn_y = y + max(gap / 2.0 - 3.0, 14.0)
+                _ornament(c, page_w / 2, orn_y, orn_half)
                 y -= gap
         if index < len(blocks):
             (header, body), url = blocks[index][0], blocks[index][1]
