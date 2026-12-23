@@ -563,15 +563,25 @@ class DrawFrame(Flowable):
         canvas.restoreState()
 
 
+def _canvas_factory(*args, **kwargs):
+    """ReportLab canvas whose initial font is the embedded serif, so no
+    unembedded Helvetica reference ends up in the PDF."""
+    if not kwargs.get('initialFontName'):
+        kwargs['initialFontName'] = FONT
+    return canvas.Canvas(*args, **kwargs)
+
+
 class Doc(BaseDocTemplate):
     def __init__(self, target, trim_width, trim_height, top, bottom, side):
         BaseDocTemplate.__init__(
             self, target, pagesize=(trim_width * inch, trim_height * inch),
             leftMargin=side, rightMargin=side,
             topMargin=top, bottomMargin=bottom,
-            title='Layout Perfect illustrated book')
+            title='Layout Perfect illustrated book',
+            canvasmaker=_canvas_factory)
         self.page_marks = {}
         self.chapter_pages = {}
+        self.toc_pages = set()
         self.book_title = ''
         self.words = {}
         self.arts = []
@@ -771,8 +781,12 @@ def _story(doc, payload, toc_pages):
     entries = [(index + 1, chapter.get('title') or '',
                 (toc_pages or {}).get(index))
                for index, chapter in enumerate(chapters)]
-    story.append(FrontPage(doc, lambda c, w, h: _contents(
-        c, w, h, entries, doc.words.get('contents') or 'Contents')))
+
+    def contents_page(c, w, h):
+        doc.toc_pages.add(c.getPageNumber())
+        _contents(c, w, h, entries, doc.words.get('contents') or 'Contents')
+
+    story.append(FrontPage(doc, contents_page))
 
     def render_chapter(chapter, index, opener):
         story.append(PageBreak())
@@ -928,12 +942,26 @@ def _image_report(doc):
 
 
 def assemble_illustrated_book(payload):
-    """Build twice: the second pass carries the contents page numbers."""
+    """Lay out until the contents page numbers settle, then check them."""
     payload = payload or {}
     trim_width = float(payload.get('trim_width') or 5.5)
     trim_height = float(payload.get('trim_height') or 8.5)
-    _, chapter_pages, _, _ = _render(payload, trim_width, trim_height, {})
-    pdf_bytes, _, page_count, doc = _render(payload, trim_width, trim_height, chapter_pages)
+    chapter_pages = {}
+    pdf_bytes = None
+    page_count = 0
+    doc = None
+    settled = False
+    for attempt in range(1, 6):
+        pdf_bytes, new_pages, page_count, doc = _render(
+            payload, trim_width, trim_height, chapter_pages)
+        if attempt > 1 and new_pages == chapter_pages:
+            settled = True
+            break
+        chapter_pages = new_pages
+    if not settled:
+        raise RuntimeError(
+            'Contents page numbers did not settle after five passes: '
+            + ', '.join(f'{k + 1} -> {v}' for k, v in chapter_pages.items()))
 
     # The final page: the ISBN barcode and the trade / buy-direct links, when the
     # project asks for them. Added after the interior so it lands on a recto.
@@ -958,6 +986,25 @@ def assemble_illustrated_book(payload):
                 os.remove(temp_path)
         except Exception as back_matter_error:
             print('Back-matter page skipped: ' + str(back_matter_error))
+
+    # Contents check: every chapter's title must be on the page listed.
+    handle, check_path = tempfile.mkstemp(suffix='.pdf')
+    os.close(handle)
+    with open(check_path, 'wb') as check_out:
+        check_out.write(pdf_bytes)
+    try:
+        from typeset_engine import verify_toc_pages, format_toc_problems
+        listed = [chapter for chapter in (payload.get('chapters') or [])
+                  if not chapter.get('extra')]
+        toc_entries = [(chapter.get('title') or '', chapter_pages.get(index), 0)
+                       for index, chapter in enumerate(listed)
+                       if chapter_pages.get(index)]
+        problems = verify_toc_pages(check_path, toc_entries,
+                                    getattr(doc, 'toc_pages', None))
+        if problems:
+            raise RuntimeError('Contents check failed: ' + format_toc_problems(problems))
+    finally:
+        os.remove(check_path)
 
     spine = page_count * float(payload.get('spine_per_page') or 0.002252)
     words = sum(len((segment.get('text') or '').split())
