@@ -169,9 +169,7 @@ def count_pdf_headings(pdf_path):
                 return
             if not isinstance(node, DictionaryObject):
                 return
-            s = str(node.get('/S') or '')
-            if s and not s.startswith('/'):
-                s = '/' + s
+            s = str(node.get('/S') or '').lstrip('/')
             if s in counts:
                 counts[s] += 1
             if '/K' in node:
