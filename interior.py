@@ -599,7 +599,7 @@ class InteriorFeatures:
             return False
         e = _eng()
         c = self.c
-        self._ensure_recto()
+        self._start_chapter_page()
         self.is_front_matter = False
         self.chapter_count = getattr(self, 'chapter_count', 0) + 1
         self.current_chapter_title = title
