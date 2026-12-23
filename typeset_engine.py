@@ -675,9 +675,8 @@ def parse_manuscript(filepath):
             
             blocks.append({
                 'type': 'chapter' if not is_afterword else 'afterword',
-                'title': title,
-                'subtitle': subtitle,
-                'intro': intro,
+                'title': title, 'subtitle': subtitle, 'intro': intro,
+                'source_level': 1 if p.startswith('# ') else 2,
             })
             continue
         
@@ -706,10 +705,8 @@ def parse_manuscript(filepath):
                 i += 1
             
             blocks.append({
-                'type': 'chapter',
-                'title': title,
-                'subtitle': subtitle,
-                'intro': intro,
+                'type': 'chapter', 'source_level': 0,
+                'title': title, 'subtitle': subtitle, 'intro': intro,
             })
             continue
         
@@ -914,10 +911,8 @@ def parse_manuscript_generic(filepath, use_subtitles=True, blockquote_pullquotes
             is_part = (title.lower().startswith('part ') and len(body) == 0)
             
             blocks.append({
-                'type': 'part' if is_part else 'chapter',
-                'title': title,
-                'subtitle': subtitle,
-                'body': body,
+                'type': 'part' if is_part else 'chapter', 'source_level': 1,
+                'title': title, 'subtitle': subtitle, 'body': body,
             })
             continue
         
@@ -956,10 +951,8 @@ def parse_manuscript_generic(filepath, use_subtitles=True, blockquote_pullquotes
                 i += 1
             while body and body[-1].get('type') == 'scene_break':
                 body.pop()
-            blocks.append({
-                'type': 'chapter', 'title': title,
-                'subtitle': '', 'body': body,
-            })
+            blocks.append({'type': 'chapter', 'title': title, 'source_level': 2,
+                'subtitle': '', 'body': body})
             continue
         
         i += 1
@@ -1178,13 +1171,13 @@ class GenericBookBuilder:
                 # Part title page â centred, recto, no body text
                 r._start_chapter_page()
                 r.is_front_matter = False
-                r.toc_entries.append((blk['title'], r.page_num, 0))
+                r._heading_source_level = blk.get('source_level', 1)
+                r._start_heading(r._heading_tag(blk['title']), blk['title'], blk['title'], 0)
                 y = PAGE_H / 2 + 30
                 y = r._ctxt_wrapped(y, blk['title'].upper(), 'GarB', 24, C_BODY)
                 if blk.get('subtitle'):
-                    y -= 28
-                    y = r._ctxt_wrapped(y, blk['subtitle'], 'GarI', 14, C_BROWN)
-                r._finish_page()
+                    y -= 28; y = r._ctxt_wrapped(y, blk['subtitle'], 'GarI', 14, C_BROWN)
+                r._end_heading(); r._finish_page()
             
             elif t == 'chapter':
                 # Build TOC entry with subtitle if available
@@ -1193,9 +1186,8 @@ class GenericBookBuilder:
                     toc_title = f"{blk['title']}: {blk['subtitle']}"
                 # The page number is recorded when the heading is drawn, after
                 # any blank verso has been inserted.
-                r._toc_label = toc_title
-                r._toc_level = 1 if any(
-                    b['type'] == 'part' for b in self.blocks[:i]) else 0
+                r._toc_label = toc_title; r._heading_source_level = blk.get('source_level', 1)
+                r._toc_level = 1 if any(b['type'] == 'part' for b in self.blocks[:i]) else 0
                 r.render_chapter_opener(blk['title'], blk.get('subtitle', ''))
                 
                 # Render body content
@@ -1257,10 +1249,8 @@ class GenericBookBuilder:
         r.c.drawCentredString(r._lm() + r._tw() / 2, y, _rights)
         r._finish_page()
         
-        r.c.save()
-        self._last_image_log = r.image_log
-        self.toc_pages = set(r._toc_pages)
-        self.toc_entries = r.toc_entries
+        r.c.save(); self._last_pdf_headings = list(getattr(r, 'pdf_headings', []))
+        self._last_image_log = r.image_log; self.toc_pages = set(r._toc_pages); self.toc_entries = r.toc_entries
         return r.toc_entries
     
     def build(self):
@@ -1324,18 +1314,15 @@ class GenericBookBuilder:
         # causing KDP/IngramSpark to reject the PDF for unembedded fonts (Helvetica).
         writer = PdfWriter(clone_from=reader)
         for page in writer.pages:
-            page[NameObject('/TrimBox')] = ArrayObject([
-                FloatObject(0), FloatObject(0),
-                FloatObject(PAGE_W), FloatObject(PAGE_H),
-            ])
-        writer.add_metadata({
-            '/Title': self.title,
-            '/Author': self.author,
-            '/Creator': 'Layout Perfect Typesetting Engine',
-            '/Producer': 'ReportLab + pypdf',
-        })
+            page[NameObject('/TrimBox')] = ArrayObject([FloatObject(0), FloatObject(0), FloatObject(PAGE_W), FloatObject(PAGE_H)])
+        writer.add_metadata({'/Title': self.title, '/Author': self.author,
+            '/Creator': 'Layout Perfect Typesetting Engine', '/Producer': 'ReportLab + pypdf'})
+        from pdf_structure import apply_heading_structure, check_heading_counts
+        apply_heading_structure(writer, getattr(self, '_last_pdf_headings', []), getattr(self, 'language', 'en_GB'))
         with open(self.output_path, 'wb') as f:
             writer.write(f)
+        self.heading_warning = check_heading_counts(self.output_path, getattr(self, 'md_path', ''))
+        if self.heading_warning: print(self.heading_warning)
 
 class BookRenderer(InteriorFeatures):
     def __init__(self, output_path):
@@ -1356,11 +1343,10 @@ class BookRenderer(InteriorFeatures):
         self.header_text = ''  # set by builder
         self.toc_title = 'Table of Contents'  # localised by builder
         self.chapter_end_ornament = 'fleuron'
-        self._toc_label = None
-        self._toc_level = 0
-        self._toc_pages = set()
-        self._in_toc = False
+        self._toc_label = None; self._toc_level = 0; self._toc_pages = set(); self._in_toc = False
         self.chapter_start = 'recto'
+        self.pdf_headings = []; self._page_mcid = 0; self._open_heading_tag = False
+        self._outline_index = 0; self._heading_source_level = 1; self._record_toc = True
         self.verso_counter = 0  # fleuron | divider | none â used in running header
         
     def _margins(self):
@@ -1452,13 +1438,11 @@ class BookRenderer(InteriorFeatures):
             self.c.drawCentredString(self._lm() + self._tw() / 2, FOOTER_Y, str(self.page_num))
 
     def _new_page(self, suppress=False):
-        if self.page_num > 0:
-            self.c.showPage()
-        self.page_num += 1
-        if self._in_toc:
-            self._toc_pages.add(self.page_num)
-        self.suppress_hdr = suppress
-        self.current_y = PAGE_H - MARGIN_TOP - 10
+        if getattr(self, '_open_heading_tag', False): self._end_heading()
+        if self.page_num > 0: self.c.showPage()
+        self.page_num += 1; self._page_mcid = 0
+        if self._in_toc: self._toc_pages.add(self.page_num)
+        self.suppress_hdr = suppress; self.current_y = PAGE_H - MARGIN_TOP - 10
 
     def _finish_page(self):
         self._draw_header()
@@ -1761,18 +1745,16 @@ class BookRenderer(InteriorFeatures):
             align = 'center' if centered else tpl.get('text_alignment', TEXT_ALIGNMENT)
         if indent == 0 and tpl.get('first_line_indent', 0):
             indent = tpl.get('first_line_indent', 0)
-        # Use CJK font if the text contains Chinese/Japanese/Korean characters
         font = cjk_aware_font(text, font)
-        # Strip remaining markdown formatting
+        # A paragraph that is only a bold run (**text**) is a sub-heading (H2).
+        _bold_heading = bool(re.fullmatch(r'\*\*[^*\n]{1,160}\*\*', (text or '').strip()))
+        _bold_text = (text or '').strip().strip('*').strip()
         text = re.sub(r'\*\*([^*]+)\*\*', r'\1', text)
         text = re.sub(r'\*([^*]+)\*', r'\1', text)
         text = re.sub(r'\[([^\]]+)\]\([^)]+\)', r'\1', text)
         text = text.replace('\\"', '"').replace("\\'", "'")
-        
-        text = re.sub(r'__([^_]+)__', r'\1', text)
-        text = re.sub(r'`([^`]+)`', r'\1', text)
-        # Safety net: never print leftover markdown heading markers in body text
-        text = re.sub(r'^\s*#{1,6}\s+', '', text)
+        text = re.sub(r'__([^_]+)__', r'\1', text); text = re.sub(r'`([^`]+)`', r'\1', text)
+        text = re.sub(r'^\s*#{1,6}\s+', '', text)  # never print leftover heading markers
         
         # Apply hyphenation for justified text
         if align == 'justified' and HYPHENATE:
@@ -1791,6 +1773,7 @@ class BookRenderer(InteriorFeatures):
                 self._new_page()
                 self.current_y = PAGE_H - MARGIN_TOP - 10
         
+        if _bold_heading: self._start_heading('H2', _bold_text)
         for i, line_text in enumerate(lines):
             # Quality pass: Widow control — if this is the second-to-last
             # line and the last line would be alone at the top of a new
@@ -1801,10 +1784,7 @@ class BookRenderer(InteriorFeatures):
                 self._new_page()
                 self.current_y = PAGE_H - MARGIN_TOP - 10
             
-            self._check_page()
-            lm = self._lm() + indent
-            self.c.setFont(font, sz)
-            self.c.setFillColor(color)
+            self._check_page(); lm = self._lm() + indent; self.c.setFont(font, sz); self.c.setFillColor(color)
             if align == 'center':
                 self.c.drawCentredString(self._lm() + self._tw() / 2, self.current_y, line_text)
             elif align == 'right':
@@ -1815,7 +1795,7 @@ class BookRenderer(InteriorFeatures):
             else:
                 self.c.drawString(lm, self.current_y, line_text)
             self.current_y -= leading
-        
+        if _bold_heading: self._end_heading()
         self.current_y -= 2 + getattr(self, 'tpl', {}).get('paragraph_spacing', 0)
     
     def _draw_justified_line(self, line_text, x, y, font, sz, max_w):
@@ -2208,16 +2188,15 @@ class BookRenderer(InteriorFeatures):
             self.current_y -= tpl.get('rule_gap', 10)
         font = cjk_aware_font(plain, font)
         lines = self._wrap(plain, font, sz, self._tw())
+        self._start_heading('H2', plain)
         for line in lines:
-            self._check_page(sz * 1.4)
-            self.c.setFont(font, sz)
-            self.c.setFillColor(color)
+            self._check_page(sz * 1.4); self.c.setFont(font, sz); self.c.setFillColor(color)
             if align == 'left':
                 self.c.drawString(self._lm(), self.current_y, line)
             else:
                 self.c.drawCentredString(self._lm() + self._tw() / 2, self.current_y, line)
             self.current_y -= sz * 1.3
-        self.current_y -= after
+        self._end_heading(); self.current_y -= after
 
     def _draw_list_item(self, text):
         """Ingredient / bullet item, styled from the active template."""
@@ -2253,10 +2232,10 @@ class BookRenderer(InteriorFeatures):
         sz = tpl.get('sublabel_size', 10)
         self._check_page(tpl.get('sublabel_break_need', 30))
         self.current_y -= tpl.get('sublabel_space_before', 8)
-        self.c.setFont(font, sz)
-        self.c.setFillColor(self._tpl_color('sublabel_color', self._tpl_color('accent_color', C_BROWN)))
+        self.c.setFont(font, sz); self.c.setFillColor(self._tpl_color('sublabel_color', self._tpl_color('accent_color', C_BROWN)))
+        if text.strip().startswith('**'): self._start_heading('H2', label)
         self.c.drawString(self._lm(), self.current_y, label)
-        self.current_y -= sz + tpl.get('sublabel_space_after', 5)
+        self._end_heading(); self.current_y -= sz + tpl.get('sublabel_space_after', 5)
 
     def _draw_meta_line(self, label, value):
         """Compact metadata line such as **Cut:** Beef cheek (joue de boeuf)."""
@@ -2629,12 +2608,11 @@ class BookRenderer(InteriorFeatures):
         label = getattr(self, '_toc_label', None) or title
         level = getattr(self, '_toc_level', 0)
         if self.render_ornamental_chapter_opener(title, subtitle):
-            self.toc_entries.append((label, self.page_num, level))
             return
         tpl = getattr(self, 'tpl', {})
         self._start_chapter_page()
         self.is_front_matter = False
-        self.toc_entries.append((label, self.page_num, level))
+        self._start_heading(self._heading_tag(title), title, label, level)
         
         self.chapter_count = getattr(self, 'chapter_count', 0) + 1
         self.current_chapter_title = title
@@ -2764,8 +2742,7 @@ class BookRenderer(InteriorFeatures):
             draw_ornament(self.c, self.current_y, cx, ornament_style, C_BROWN)
             self.current_y -= 30
         
-        # Arm the drop cap for this chapter's first paragraph.
-        self.arm_drop_cap()
+        self._end_heading(); self.arm_drop_cap()  # close the heading tag, arm the drop cap
     
     def render_chapter_end(self):
         self._check_page(50)
@@ -2788,14 +2765,14 @@ class BookRenderer(InteriorFeatures):
             self.current_y -= 22
 
         self._check_page(60)
-        if record_toc:
-            self.toc_entries.append((name, self.page_num, 1))
+        self._start_heading('H2', name)  # a bold sub-heading, not a '# ' heading
 
         # Name
         lm = self._lm()
         self.c.setFont('GarB', PROF_NAME_SZ)
         self.c.setFillColor(C_BODY)
         self.c.drawString(lm, self.current_y, name)
+        self._end_heading()
         self.current_y -= 18
 
         # Tagline
@@ -2922,7 +2899,7 @@ class BookBuilder:
             elif t in ('chapter', 'afterword'):
                 # The page number is recorded when the heading is drawn, after
                 # any blank verso has been inserted.
-                r._toc_label = blk['title']
+                r._toc_label = blk['title']; r._heading_source_level = blk.get('source_level', 1)
                 r._toc_level = 0
                 r.render_chapter_opener(blk['title'], blk.get('subtitle', ''))
                 first_in_ch = True
@@ -2946,10 +2923,8 @@ class BookBuilder:
         
         r.render_also_available()
         r.render_back_page()
-        r.c.save()
-        self._last_image_log = r.image_log
-        self.toc_pages = set(r._toc_pages)
-        self.toc_entries = r.toc_entries
+        r.c.save(); self._last_pdf_headings = list(getattr(r, 'pdf_headings', []))
+        self._last_image_log = r.image_log; self.toc_pages = set(r._toc_pages); self.toc_entries = r.toc_entries
         return r.toc_entries
     
     def build(self):
@@ -3019,18 +2994,15 @@ class BookBuilder:
         # Use clone_from to preserve font embedding from the original ReportLab PDF.
         writer = PdfWriter(clone_from=reader)
         for page in writer.pages:
-            page[NameObject('/TrimBox')] = ArrayObject([
-                FloatObject(0), FloatObject(0),
-                FloatObject(PAGE_W), FloatObject(PAGE_H),
-            ])
-        writer.add_metadata({
-            '/Title': getattr(self, 'title', 'Untitled'),
-            '/Author': getattr(self, 'author', 'Unknown'),
-            '/Creator': 'Layout Perfect Typesetting Engine',
-            '/Producer': 'ReportLab + pypdf',
-        })
+            page[NameObject('/TrimBox')] = ArrayObject([FloatObject(0), FloatObject(0), FloatObject(PAGE_W), FloatObject(PAGE_H)])
+        writer.add_metadata({'/Title': getattr(self, 'title', 'Untitled'), '/Author': getattr(self, 'author', 'Unknown'),
+            '/Creator': 'Layout Perfect Typesetting Engine', '/Producer': 'ReportLab + pypdf'})
+        from pdf_structure import apply_heading_structure, check_heading_counts
+        apply_heading_structure(writer, getattr(self, '_last_pdf_headings', []), getattr(self, 'language', 'en_GB'))
         with open(self.output_path, 'wb') as f:
             writer.write(f)
+        self.heading_warning = check_heading_counts(self.output_path, getattr(self, 'md_path', ''))
+        if self.heading_warning: print(self.heading_warning)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
