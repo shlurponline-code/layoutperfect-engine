@@ -590,6 +590,50 @@ class InteriorFeatures:
             return number_word(n)
         return format_chapter_number(n, fmt) or ''
 
+    # ---- Heading structure (PDF bookmarks, H1/H2 tags, contents) ----------
+
+    def _start_heading(self, tag, title, toc_label=None, toc_level=0):
+        """Open a heading in the PDF structure at the current page.
+
+        An H1 is a '# ' heading in the source: it gets a PDF bookmark (the
+        exact heading text) and a contents entry. An H2 is a sub-heading
+        (**text** or ## text) and gets a tag only. Nothing else is tagged."""
+        title = str(title or '').strip()
+        if tag == 'H1' and title:
+            if getattr(self, '_record_toc', True):
+                self.toc_entries.append((toc_label or title, self.page_num, toc_level))
+            self._outline_index = getattr(self, '_outline_index', 0) + 1
+            key = 'h1-%d' % self._outline_index
+            try:
+                self.c.bookmarkPage(key)
+                self.c.addOutlineEntry(title, key, level=0)
+            except Exception as exc:
+                print('PDF bookmark skipped for %r: %s' % (title, exc))
+        mcid = getattr(self, '_page_mcid', 0)
+        self._page_mcid = mcid + 1
+        if getattr(self, 'pdf_headings', None) is None:
+            self.pdf_headings = []
+        self.pdf_headings.append({'tag': tag, 'text': title,
+                                  'page': self.page_num, 'mcid': mcid})
+        self._open_heading_tag = True
+        try:
+            self.c._code.append('/%s <</MCID %d>> BDC' % (tag, mcid))
+        except Exception:
+            pass
+
+    def _end_heading(self):
+        """Close the open heading tag (only when one is open)."""
+        if getattr(self, '_open_heading_tag', False):
+            try:
+                self.c._code.append('EMC')
+            except Exception:
+                pass
+            self._open_heading_tag = False
+
+    def _heading_tag(self, title):
+        """H1 for a '# ' heading in the source, H2 for any other heading."""
+        return 'H1' if getattr(self, '_heading_source_level', 1) == 1 else 'H2'
+
     def render_ornamental_chapter_opener(self, title, subtitle=''):
         """Draw the ornamental chapter opener: number, ornament, title, epigraph.
 
@@ -603,6 +647,9 @@ class InteriorFeatures:
         self.is_front_matter = False
         self.chapter_count = getattr(self, 'chapter_count', 0) + 1
         self.current_chapter_title = title
+        self._start_heading(self._heading_tag(title), title,
+                            getattr(self, '_toc_label', None) or title,
+                            getattr(self, '_toc_level', 0))
         if self.icfg('suppress_on_chapter_opener', None):
             self._suppress_hdr_this_page = True
 
@@ -718,6 +765,7 @@ class InteriorFeatures:
                     c.drawCentredString(cx, y, ln)
                 y -= sub_size * 1.6
 
+        self._end_heading()
         if self.icfg('chapter_body_same_page', True) in (False, 'false', 'no'):
             self._finish_page()
             self._new_page()
