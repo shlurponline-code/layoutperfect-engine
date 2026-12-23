@@ -61,12 +61,13 @@ def _page_pdf(pdf_path, page_w, page_h, cfg):
     side_path = pdf_path.replace(".pdf", "_adverts.pdf")
     _register_serifs()
     c = cv.Canvas(side_path, pagesize=(page_w, page_h), initialFontName="Gar")
-    # Invisible marker so the file check can recognise an advert page.
-    c.saveState()
-    c.setFont("Gar", 1)
-    c.setTextRenderMode(3)
-    c.drawString(4, 4, "LP:ADVERT_PAGE")
-    c.restoreState()
+    # Invisible marker so the file check can recognise an advert page. The
+    # render mode lives on the text object, not the canvas.
+    marker = c.beginText(4, 4)
+    marker.setFont("Gar", 1)
+    marker.setTextRenderMode(3)
+    marker.textOut("LP:ADVERT_PAGE")
+    c.drawText(marker)
     urls = _advert_urls(cfg)
     for slot, url in zip(advert_boxes(page_w, page_h), urls):
         x, y, width, height = slot
