@@ -495,10 +495,13 @@ def apply_partner_page(pdf_path, trim_width, trim_height, cfg=None, language="en
     else:
         # Front: the partner page, a blank verso, then the book. Two extra
         # pages keep the original recto/verso parity, so no folio changes side.
-        writer = PdfWriter()
-        writer.append(PdfReader(side_path))
-        writer.add_blank_page(width=page_w, height=page_h)
-        writer.append(PdfReader(pdf_path))
+        # Start from the book so its bookmarks and heading tags survive.
+        front = PdfWriter()
+        front.append(PdfReader(side_path))
+        front.add_blank_page(width=page_w, height=page_h)
+        writer = PdfWriter(clone_from=PdfReader(pdf_path))
+        for n in (1, 0):
+            writer.insert_page(front.pages[n], 0)
 
     with open(pdf_path, "wb") as handle:
         writer.write(handle)
