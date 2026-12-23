@@ -523,6 +523,8 @@ def typeset(req: TypesetRequest):
         warnings = []
         if not str(req.isbn or '').strip():
             warnings.append('No ISBN was supplied for this format — the ISBN line was left off the copyright page.')
+        if getattr(builder, 'heading_warning', ''):
+            warnings.append(builder.heading_warning)
 
         # Quality pass: Gutter validation for KDP compliance
         gutter_valid = True
