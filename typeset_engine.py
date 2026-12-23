@@ -186,6 +186,7 @@ FRONT_MATTER_TEXTS = {
         'first_published': "First published in {year} by {publisher}.",
         'rights_reserved': "\u00a9 {year} {author}. All rights reserved.",
         'rights_paragraph': "No part of this publication may be reproduced, distributed, or transmitted in any form or by any means, including photocopying, recording, or other electronic or mechanical methods, without the prior written permission of the publisher, except in the case of brief quotations embodied in critical reviews and certain other non-commercial uses permitted by copyright law.",
+        'isbn_label': "ISBN: {isbn}",
         'ac_heading': "Discover more from this author",
         'ac_body': "Every book has a story behind the story. Visit the author's page at AuthorCentral to find out more about the person who wrote the words you've just read. You'll find their complete catalogue of published works, background on how this book came to be written, and ways to get in touch directly. If you enjoyed this book, there may be bonus content waiting for you, including material that didn't make the final cut, maps, reading group discussion points, and recommendations for what to read next.",
         'ac_scan': "Scan the QR code below or visit authorcentral.net to explore.",
@@ -980,7 +981,8 @@ class GenericBookBuilder:
                  chapter_end_ornament='fleuron',
                  language='en_GB',
                  template='narrative',
-                 interior_overrides=None):
+                 interior_overrides=None,
+                 isbn=''):
         self.md_path = md_path
         self.output_path = output_path
         self.title = title
@@ -991,6 +993,10 @@ class GenericBookBuilder:
         self.chapter_end_ornament = chapter_end_ornament
         self.language = language
         self.template = template
+        self.isbn = (isbn or '').strip()
+        self.chapter_start = 'recto'
+        self.toc_entries = []
+        self.toc_pages = set()
         self.verso_counter = 0
         # Copy the template so per-book interior overrides never mutate the
         # shared registry (the service is long-running and serves many books).
@@ -1031,6 +1037,7 @@ class GenericBookBuilder:
         r.author_name = self.author
         r.current_chapter_title = ''
         r.chapter_count = 0
+        r.chapter_start = getattr(self, 'chapter_start', 'recto')
         
         # ââ Front matter (generic, driven by title/author) ââ
         # Title page
@@ -1143,6 +1150,9 @@ class GenericBookBuilder:
                 _pc(y, wl, 'Gar', 8.8, C_MID)
                 y -= 12.5
             y -= 7
+        if self.isbn and y > MARGIN_BOTTOM + 46:
+            _pc(y, get_front_text(self.language, 'isbn_label', isbn=self.isbn), 'Gar', 8.8, C_MID)
+            y -= 12.5
         r.c.setStrokeColor(C_BROWN)
         r.c.setLineWidth(0.4)
         r.c.line(cx - 18, MARGIN_BOTTOM + 36, cx + 18, MARGIN_BOTTOM + 36)
@@ -1166,7 +1176,7 @@ class GenericBookBuilder:
             
             if t == 'part':
                 # Part title page â centred, recto, no body text
-                r._ensure_recto()
+                r._start_chapter_page()
                 r.is_front_matter = False
                 r.toc_entries.append((blk['title'], r.page_num, 0))
                 y = PAGE_H / 2 + 30
@@ -1181,8 +1191,11 @@ class GenericBookBuilder:
                 toc_title = blk['title']
                 if blk.get('subtitle'):
                     toc_title = f"{blk['title']}: {blk['subtitle']}"
-                r.toc_entries.append((toc_title, r.page_num + 1, 1 if any(
-                    b['type'] == 'part' for b in self.blocks[:i]) else 0))
+                # The page number is recorded when the heading is drawn, after
+                # any blank verso has been inserted.
+                r._toc_label = toc_title
+                r._toc_level = 1 if any(
+                    b['type'] == 'part' for b in self.blocks[:i]) else 0
                 r.render_chapter_opener(blk['title'], blk.get('subtitle', ''))
                 
                 # Render body content
@@ -1246,21 +1259,42 @@ class GenericBookBuilder:
         
         r.c.save()
         self._last_image_log = r.image_log
+        self.toc_pages = set(r._toc_pages)
+        self.toc_entries = r.toc_entries
         return r.toc_entries
     
     def build(self):
         print(f"Building: {self.title} by {self.author}")
-        print("Pass 1: Collecting page numbers...")
-        tmp = self.output_path.replace('.pdf', '_p1.pdf')
-        toc = self._render(tmp)
-        print(f"  {len(toc)} TOC entries")
-        
-        print("Pass 2: Final render with TOC...")
-        self._render(self.output_path, toc)
-        if os.path.exists(tmp):
-            os.remove(tmp)
-        
+        # Lay out the whole book, collect the real page numbers, write the
+        # contents, then lay out again until no page number changes (the
+        # contents may itself run to an extra page and move everything after).
+        toc = None
+        entries = []
+        settled = False
+        for attempt in range(1, 6):
+            tmp = self.output_path.replace('.pdf', f'_p{attempt}.pdf')
+            if toc is None:
+                print(f"Pass {attempt}: Collecting page numbers...")
+            else:
+                print(f"Pass {attempt}: Rendering with contents...")
+            entries = self._render(tmp, toc)
+            print(f"  {len(entries)} TOC entries")
+            if toc is not None and entries == toc:
+                os.replace(tmp, self.output_path)
+                settled = True
+                break
+            toc = entries
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        if not settled:
+            raise RuntimeError(
+                "Contents page numbers did not settle after five passes: "
+                + ", ".join(f"'{e[0]}' on page {e[1]}" for e in entries))
+        self.toc_entries = entries
         self._set_trimbox()
+        problems = verify_toc_pages(self.output_path, entries, self.toc_pages)
+        if problems:
+            raise RuntimeError("Contents check failed: " + format_toc_problems(problems))
         
         if self._last_image_log:
             print(f"\nIMAGES")
@@ -1305,7 +1339,10 @@ class GenericBookBuilder:
 
 class BookRenderer(InteriorFeatures):
     def __init__(self, output_path):
-        self.c = canvas.Canvas(output_path, pagesize=(PAGE_W, PAGE_H), pdfVersion=(1, 7))
+        # initialFontName keeps ReportLab's default Helvetica preamble out of
+        # the page streams, so every font listed in the PDF is embedded.
+        self.c = canvas.Canvas(output_path, pagesize=(PAGE_W, PAGE_H), pdfVersion=(1, 7),
+                               initialFontName='Gar')
         self.c.setTitle("From These Streets")
         self.c.setAuthor("David Oldham")
         self.page_num = 0
@@ -1319,6 +1356,11 @@ class BookRenderer(InteriorFeatures):
         self.header_text = ''  # set by builder
         self.toc_title = 'Table of Contents'  # localised by builder
         self.chapter_end_ornament = 'fleuron'
+        self._toc_label = None
+        self._toc_level = 0
+        self._toc_pages = set()
+        self._in_toc = False
+        self.chapter_start = 'recto'
         self.verso_counter = 0  # fleuron | divider | none â used in running header
         
     def _margins(self):
@@ -1413,6 +1455,8 @@ class BookRenderer(InteriorFeatures):
         if self.page_num > 0:
             self.c.showPage()
         self.page_num += 1
+        if self._in_toc:
+            self._toc_pages.add(self.page_num)
         self.suppress_hdr = suppress
         self.current_y = PAGE_H - MARGIN_TOP - 10
 
@@ -1555,6 +1599,15 @@ class BookRenderer(InteriorFeatures):
             self._fill_verso()
             self._finish_page()
         self._new_page(suppress=True)
+
+    def _start_chapter_page(self):
+        """Start a new chapter: on a recto page, or on the next page when the
+        chapter_start setting is 'any'."""
+        if str(getattr(self, 'chapter_start', 'recto') or 'recto').lower() == 'any':
+            self._finish_page()
+            self._new_page(suppress=True)
+        else:
+            self._ensure_recto()
 
     def _ctxt(self, y, text, font, sz, color=C_BODY):
         font = cjk_aware_font(text, font)
@@ -2381,7 +2434,7 @@ class BookRenderer(InteriorFeatures):
         self._ornament(y)
         self._finish_page()
     
-    def render_copyright(self, lines):
+    def render_copyright(self, lines, isbn=''):
         self._new_page(suppress=True)
         y = PAGE_H - 2.0*inch
         self._ctxt(y, 'FROM THESE STREETS', 'GarB', 14, C_BODY); y -= 20
@@ -2416,6 +2469,10 @@ class BookRenderer(InteriorFeatures):
                 y -= 13
             y -= 5
         
+        if isbn:
+            y -= 4
+            self._ctxt(y, f'ISBN: {isbn}', 'Gar', 9.5, C_MID)
+            y -= 13
         y -= 10
         self._ornament(y)
         self._finish_page()
@@ -2441,6 +2498,8 @@ class BookRenderer(InteriorFeatures):
     
     def render_toc(self, entries):
         self._ensure_recto()
+        self._in_toc = True
+        self._toc_pages.add(self.page_num)
         self.current_y = PAGE_H - MARGIN_TOP - 30
         self._ctxt(self.current_y, self.toc_title,
                    cjk_aware_font(self.toc_title, 'GarB'), 22, C_BODY)
@@ -2563,14 +2622,19 @@ class BookRenderer(InteriorFeatures):
         self.current_y -= 20
         self._ornament(self.current_y)
         self._finish_page()
+        self._in_toc = False
     
     def render_chapter_opener(self, title, subtitle=''):
         """Start chapter on recto page, return with current_y set."""
+        label = getattr(self, '_toc_label', None) or title
+        level = getattr(self, '_toc_level', 0)
         if self.render_ornamental_chapter_opener(title, subtitle):
+            self.toc_entries.append((label, self.page_num, level))
             return
         tpl = getattr(self, 'tpl', {})
-        self._ensure_recto()
+        self._start_chapter_page()
         self.is_front_matter = False
+        self.toc_entries.append((label, self.page_num, level))
         
         self.chapter_count = getattr(self, 'chapter_count', 0) + 1
         self.current_chapter_title = title
@@ -2717,13 +2781,15 @@ class BookRenderer(InteriorFeatures):
             draw_ornament(self.c, self.current_y, cx, ornament, C_BROWN)
         self._finish_page()
 
-    def render_profile(self, name, tagline, body, is_first=False):
+    def render_profile(self, name, tagline, body, is_first=False, record_toc=False):
         if not is_first:
             self._check_page(80)
             self._dot_sep(self.current_y)
             self.current_y -= 22
 
         self._check_page(60)
+        if record_toc:
+            self.toc_entries.append((name, self.page_num, 1))
 
         # Name
         lm = self._lm()
@@ -2801,10 +2867,14 @@ class BookRenderer(InteriorFeatures):
 # âââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââ
 
 class BookBuilder:
-    def __init__(self, md_path, output_path, language='en_GB'):
+    def __init__(self, md_path, output_path, language='en_GB', isbn=''):
         self.md_path = md_path
         self.output_path = output_path
         self.language = language
+        self.isbn = (isbn or '').strip()
+        self.chapter_start = 'recto'
+        self.toc_entries = []
+        self.toc_pages = set()
         self.toc_title = get_toc_title(language)
         self.blocks = parse_manuscript(md_path)
         for _blk in self.blocks:
@@ -2822,6 +2892,7 @@ class BookBuilder:
         r.image_base_dir = self.image_base_dir
         r.header_text = 'FROM THESE STREETS \u2013 Salfordians who Changed the World'
         r.toc_title = self.toc_title
+        r.chapter_start = getattr(self, 'chapter_start', 'recto')
         first_in_ch = True
         
         for i, blk in enumerate(self.blocks):
@@ -2833,7 +2904,7 @@ class BookBuilder:
                 # blank verso
                 r._new_page(suppress=True)
                 r._finish_page()
-                r.render_copyright(blk['lines'])
+                r.render_copyright(blk['lines'], isbn=self.isbn)
             elif t == 'dedication_page':
                 r.render_dedication()
             elif t == 'note_on_inclusion':
@@ -2849,7 +2920,10 @@ class BookBuilder:
                     r._new_page(suppress=True)
                     r._finish_page()
             elif t in ('chapter', 'afterword'):
-                r.toc_entries.append((blk['title'], r.page_num + 1, 0))
+                # The page number is recorded when the heading is drawn, after
+                # any blank verso has been inserted.
+                r._toc_label = blk['title']
+                r._toc_level = 0
                 r.render_chapter_opener(blk['title'], blk.get('subtitle', ''))
                 first_in_ch = True
                 for para in blk.get('intro', []):
@@ -2857,9 +2931,9 @@ class BookBuilder:
                 if t == 'afterword':
                     r.render_chapter_end()
             elif t == 'profile':
-                r.toc_entries.append((blk['name'], r.page_num, 1))
                 r.render_profile(blk['name'], blk.get('tagline',''),
-                                blk.get('body',[]), is_first=first_in_ch)
+                                blk.get('body',[]), is_first=first_in_ch,
+                                record_toc=True)
                 first_in_ch = False
                 
                 # Check if next block starts a new chapter or afterword
@@ -2874,21 +2948,41 @@ class BookBuilder:
         r.render_back_page()
         r.c.save()
         self._last_image_log = r.image_log
+        self.toc_pages = set(r._toc_pages)
+        self.toc_entries = r.toc_entries
         return r.toc_entries
     
     def build(self):
-        print("Pass 1: Collecting page numbers...")
-        tmp = self.output_path.replace('.pdf', '_p1.pdf')
-        toc = self._render(tmp)
-        print(f"  {len(toc)} TOC entries, last page ~{toc[-1][1] if toc else '?'}")
-        
-        print("Pass 2: Final render with TOC...")
-        self._render(self.output_path, toc)
-        if os.path.exists(tmp):
-            os.remove(tmp)
-        
+        # Lay out the whole book, collect the real page numbers, write the
+        # contents, then lay out again until no page number changes.
+        toc = None
+        entries = []
+        settled = False
+        for attempt in range(1, 6):
+            tmp = self.output_path.replace('.pdf', f'_p{attempt}.pdf')
+            if toc is None:
+                print(f"Pass {attempt}: Collecting page numbers...")
+            else:
+                print(f"Pass {attempt}: Rendering with contents...")
+            entries = self._render(tmp, toc)
+            print(f"  {len(entries)} TOC entries, last page ~{entries[-1][1] if entries else '?'}")
+            if toc is not None and entries == toc:
+                os.replace(tmp, self.output_path)
+                settled = True
+                break
+            toc = entries
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        if not settled:
+            raise RuntimeError(
+                "Contents page numbers did not settle after five passes: "
+                + ", ".join(f"'{e[0]}' on page {e[1]}" for e in entries))
+        self.toc_entries = entries
         # Set TrimBox
         self._set_trimbox()
+        problems = verify_toc_pages(self.output_path, entries, self.toc_pages)
+        if problems:
+            raise RuntimeError("Contents check failed: " + format_toc_problems(problems))
         
         # Print image log
         if self._last_image_log:
@@ -2937,6 +3031,130 @@ class BookBuilder:
         })
         with open(self.output_path, 'wb') as f:
             writer.write(f)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# CONTENTS CHECK + BLANK LAST PAGE
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _norm_for_match(text):
+    """Whitespace-free, case-folded text, so wrapped headings still match."""
+    return re.sub(r'\s+', '', str(text or '')).casefold()
+
+
+def _pdf_page_texts(pdf_path):
+    from pypdf import PdfReader
+    reader = PdfReader(pdf_path)
+    return [(page.extract_text() or '') for page in reader.pages]
+
+
+def verify_toc_pages(pdf_path, entries, toc_pages=None, offset=0):
+    """Confirm every contents entry's heading really is on the page listed.
+
+    Returns a list of {entry, listed_page, found_page}; empty when every entry
+    matches. Wrapped headings are matched with all whitespace removed, so a
+    title that runs over two lines is still found.
+    """
+    if not entries:
+        return []
+    pages = _pdf_page_texts(pdf_path)
+    norm_pages = [_norm_for_match(t) for t in pages]
+    if not any(norm_pages):
+        print('Contents check skipped: no text could be extracted from the PDF.')
+        return []
+    skip = set((p + offset) for p in (toc_pages or []))
+    problems = []
+    for label, page, level in entries:
+        candidates = [label]
+        if ': ' in str(label):
+            candidates.append(str(label).split(': ', 1)[0])
+        needles = [n for n in (_norm_for_match(c) for c in candidates) if n]
+
+        def present(haystack, needles=needles):
+            return any(n in haystack for n in needles)
+
+        idx = int(page) - 1 + offset
+        if 0 <= idx < len(norm_pages) and present(norm_pages[idx]):
+            continue
+        found = None
+        for i, hay in enumerate(norm_pages):
+            if (i + 1) in skip:
+                continue
+            if present(hay):
+                found = i + 1 - offset
+                break
+        problems.append({'entry': label, 'listed_page': page, 'found_page': found})
+    return problems
+
+
+def format_toc_problems(problems):
+    parts = []
+    for problem in problems:
+        found = f"page {problem['found_page']}" if problem['found_page'] else 'no page'
+        parts.append(f"'{problem['entry']}' is listed on page {problem['listed_page']} "
+                     f"but the heading is on {found}")
+    return '; '.join(parts)
+
+
+def _page_has_content(page):
+    """True when a page carries text, an image or a drawing — not just the
+    ReportLab text-object preamble every page starts with."""
+    try:
+        if (page.extract_text() or '').strip():
+            return True
+    except Exception:
+        pass
+    try:
+        res = page.get('/Resources')
+        res = res.get_object() if hasattr(res, 'get_object') else res
+        if res:
+            xobj = res.get('/XObject')
+            xobj = xobj.get_object() if hasattr(xobj, 'get_object') else xobj
+            if xobj and len(xobj) > 0:
+                return True
+    except Exception:
+        pass
+    try:
+        contents = page.get_contents()
+        raw = contents.get_data() if contents is not None else b''
+        ops = raw.decode('latin-1', 'ignore')
+        ops = re.sub(r'BT.*?ET', ' ', ops, flags=re.S)
+        if re.search(r'(?:^|\s)(re|Do)(?:\s|$)', ops):
+            return True
+        if re.search(r'[\d.]\s+(?:l|m)(?:\s|$)', ops):
+            return True
+        if re.search(r'(?:^|\s)(S|f|f\*|B|b)(?:\s|$)', ops):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def ensure_blank_last_page(pdf_path, page_w, page_h):
+    """Make the last page truly blank and the page count even.
+
+    Odd count  -> add one blank page.
+    Even count -> add two blank pages when the last page has any content;
+                  add nothing when the last page is already completely blank.
+    Returns (final_page_count, pages_added).
+    """
+    from pypdf import PdfReader, PdfWriter
+    reader = PdfReader(pdf_path)
+    writer = PdfWriter(clone_from=reader)
+    count = len(writer.pages)
+    if count % 2 == 1:
+        writer.add_blank_page(width=page_w, height=page_h)
+        added = 1
+    elif _page_has_content(writer.pages[-1]):
+        writer.add_blank_page(width=page_w, height=page_h)
+        writer.add_blank_page(width=page_w, height=page_h)
+        added = 2
+    else:
+        added = 0
+    if added:
+        with open(pdf_path, 'wb') as handle:
+            writer.write(handle)
+    return count + added, added
 
 
 if __name__ == '__main__':
