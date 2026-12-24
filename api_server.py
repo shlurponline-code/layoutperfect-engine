@@ -350,9 +350,19 @@ def verify_font_embedding(pdf_path):
         return []
 
 
+import threading
+_TYPESET_LOCK = threading.RLock()
+
 @app.post("/typeset", response_model=TypesetResponse)
 def typeset(req: TypesetRequest):
-    """Typeset a manuscript and return the PDF."""
+    """Serialize access to the legacy engine's mutable layout globals."""
+    check_auth(req.api_key)
+    with _TYPESET_LOCK:
+        return _typeset_isolated(req)
+
+
+def _typeset_isolated(req: TypesetRequest):
+    """Typeset one isolated manuscript and return its own PDF."""
     check_auth(req.api_key)
 
     if not req.manuscript.strip():
