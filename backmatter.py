@@ -390,7 +390,10 @@ def _draw_other_book(c, row, index, top, row_height, margin, text_w, label, cove
     subtitle_size = 8.4
     isbn_size = 7.6
 
-    title_lines = _wrap(row["title"], title_size, text_width, "SanB")[:3]
+    title_lines = _wrap(row["title"], title_size, text_width, "SanB")
+    while title_size > 7.0 and len(title_lines) * (title_size + 3.0) > box_h * 0.5:
+        title_size -= 0.2
+        title_lines = _wrap(row["title"], title_size, text_width, "SanB")
     # A title with no subtitle shows the series it belongs to, so the line under
     # the title is never empty when the shelf knows where the book sits.
     secondary = str(row.get("subtitle") or row.get("series") or "").strip()
