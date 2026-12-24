@@ -467,6 +467,7 @@ def _other_books_pdf(rows, page_w, page_h, language, path):
         chunk = rows[start : start + per_page]
         if start:
             c.showPage()
+            c.showPage()  # leave a verso so every listing starts on a recto
         masthead()
         colophon()
         if start == 0:
