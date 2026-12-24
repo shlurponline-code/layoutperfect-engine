@@ -428,9 +428,9 @@ def _draw_other_book(c, row, index, top, row_height, margin, text_w, label, cove
         )
 
 
-def _other_books_pdf(rows, page_w, page_h, language, path):
+def _other_books_pdf(rows, page_w, page_h, language, path, heading=None):
     """Four titles to a page, each cover and box alternating down the page."""
-    heading = OTHER_BOOKS_STRINGS[_language(language)]
+    heading = str(heading or "").strip() or OTHER_BOOKS_STRINGS[_language(language)]
     label = ISBN_LABEL[_language(language)]
     per_page = 4
     # One author across every title: print the name, so the page belongs to
