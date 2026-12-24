@@ -666,7 +666,7 @@ def append_back_matter(pdf_path, trim_width, trim_height, cfg=None, language="en
     if rows:
         # The author's other titles get a recto of their own, four to a page.
         books_path = pdf_path.replace(".pdf", "_otherbooks.pdf")
-        _other_books_pdf(rows, page_w, page_h, language, books_path)
+        _other_books_pdf(rows, page_w, page_h, language, books_path, str((cfg.get("other_books") or {}).get("heading") or "").strip())
         if len(writer.pages) % 2 == 1:
             writer.add_blank_page(width=page_w, height=page_h)
         writer.append(PdfReader(books_path))
