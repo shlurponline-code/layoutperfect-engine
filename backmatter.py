@@ -470,7 +470,7 @@ def _other_books_pdf(rows, page_w, page_h, language, path):
             c.showPage()  # leave a verso so every listing starts on a recto
         masthead()
         colophon()
-        if start == 0:
+        if chunk:
             _draw_tracked_centre(
                 c,
                 heading,
