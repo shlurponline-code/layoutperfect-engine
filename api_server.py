@@ -465,11 +465,13 @@ def _typeset_isolated(req: TypesetRequest):
         builder.chapter_start = req.chapter_start or 'recto'
         # Front plates are merged before the book after typesetting. Count them
         # now so the contents and printed folios use the final physical pages.
+        advert_configs = [p for p in (req.advert_pages or []) if isinstance(p, dict) and p.get('enabled')]
+        if not advert_configs and req.advert_page and req.advert_page.get('enabled'):
+            advert_configs = [req.advert_page]
         front_page_offset = 0
         if req.partner_page and req.partner_page.get('enabled') and str(req.partner_page.get('placement') or 'front') == 'front':
             front_page_offset += 2
-        if req.advert_page and req.advert_page.get('enabled') and str(req.advert_page.get('placement') or 'back') == 'front':
-            front_page_offset += 2
+        front_page_offset += 2 * sum(1 for p in advert_configs if str(p.get('placement') or 'back') == 'front')
         builder.page_offset = front_page_offset
         
         block_types = ",".join(b.get('type','?') for b in builder.blocks)
