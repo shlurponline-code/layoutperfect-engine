@@ -87,6 +87,16 @@ def _apply_case(text, case):
     return text
 
 
+def strip_link_markup(text):
+    """Return plain body text with no link markup that could render as a link."""
+    value = str(text or '')
+    value = re.sub(r'<a\b[^>]*>(.*?)</a>', r'\1', value, flags=re.I | re.S)
+    value = re.sub(r'\[([^\]]+)\]\([^)]+\)', r'\1', value)
+    value = re.sub(r'</?(?:a|span|font|b|i|em|strong|u)\b[^>]*>', '', value, flags=re.I)
+    value = re.sub(r'<((?:https?://|www\.)[^>]+)>', r'\1', value, flags=re.I)
+    return value
+
+
 _ROMAN = ((1000, 'M'), (900, 'CM'), (500, 'D'), (400, 'CD'), (100, 'C'),
           (90, 'XC'), (50, 'L'), (40, 'XL'), (10, 'X'), (9, 'IX'),
           (5, 'V'), (4, 'IV'), (1, 'I'))
@@ -377,6 +387,8 @@ class InteriorFeatures:
             if not enabled:
                 return None
             style = str(self.icfg('drop_cap_style', 'dropped') or 'dropped').strip().lower()
+            if style == 'ornamental' and str(getattr(self, 'template_name', '') or '').strip().lower() == 'heritage':
+                style = 'dropped'
             lines = int(self.icfg('drop_cap_lines', 3) or 3)
         e = _eng()
         return {
@@ -406,7 +418,7 @@ class InteriorFeatures:
         cfg = getattr(self, '_drop_cap_cfg', None)
         if not cfg or getattr(self, '_drop_cap_used', False):
             return False
-        stripped = (text or '').strip()
+        stripped = strip_link_markup((text or '').strip())
         if len(stripped) < 12:
             return False
         if stripped[0] in ('-', '*', '#', '|', '!', '{', '>', '@'):
@@ -490,12 +502,14 @@ class InteriorFeatures:
                                         cfg['color'])
 
         if style == 'outline':
+            c.saveState()
             c.setStrokeColor(cfg['color'])
             t = c.beginText(lm + quote_w, baseline)
             t.setFont(cfg['font'], drop_size)
             t.setTextRenderMode(1)
             t.textOut(letter)
             c.drawText(t)
+            c.restoreState()
         else:
             c.setFont(cfg['font'], drop_size)
             c.setFillColor(cfg['color'])
