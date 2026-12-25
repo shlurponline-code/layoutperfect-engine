@@ -652,7 +652,7 @@ ORN_TEMPLATE_DEFAULTS = {
         'chapter_ornament_name': 'scroll',
         'chapter_ornament_width': 0.24,
         'drop_cap_enabled': True,
-        'drop_cap_style': 'dropped',
+        'drop_cap_style': 'ornamental',
         'drop_cap_lines': 3,
         'drop_cap_font': 'GarB',
         'drop_cap_color': '#5B4A34',
