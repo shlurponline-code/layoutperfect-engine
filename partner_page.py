@@ -46,6 +46,9 @@ def _register_serifs():
         ("GarB", "FreeSerifBold.ttf"),
         ("GarI", "FreeSerifItalic.ttf"),
         ("GarBI", "FreeSerifBoldItalic.ttf"),
+        ("San", "FreeSans.ttf"),
+        ("SanB", "FreeSansBold.ttf"),
+        ("SanI", "FreeSansOblique.ttf"),
     ):
         try:
             pdfmetrics.registerFont(TTFont(name, FONT_DIR + "/" + filename))
