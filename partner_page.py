@@ -22,6 +22,7 @@ from backmatter import (
     _display_url,
     _draw_tracked,
     _draw_tracked_centre,
+    _tracked_width,
     _font,
     _full_url,
     _qr_reader,
@@ -162,6 +163,30 @@ def _fit(text, font, sizes, width, max_lines):
     return last, _wrap(text, last, width, font)[:max_lines]
 
 
+def _draw_tracked_right(c, text, font, size, track, color, x_right, y):
+    width = _tracked_width(text, font, size, track)
+    _draw_tracked(c, text, font, size, track, color, x_right - width, y)
+
+
+def _draw_partner_topline(c, cfg, page_w, margin, y, accent, muted, ink, include_name=True):
+    """Print the partner name and any offer code at the top of the page."""
+    name = str(cfg.get("partner_name") or "").strip().upper()
+    if include_name and name:
+        font = _serif(name, "SanB")
+        size = 6.2
+        while size > 4.6 and pdfmetrics.stringWidth(name, font, size) > page_w * 0.45:
+            size -= 0.2
+        _draw_tracked(c, name, font, size, 1.4, muted, margin, y)
+    code = str(cfg.get("offer_code") or "").strip()
+    if code:
+        label = "CODE " + code
+        font = _serif(label, "SanB")
+        size = 6.2
+        while size > 4.6 and pdfmetrics.stringWidth(label, font, size) > page_w * 0.4:
+            size -= 0.2
+        _draw_tracked_right(c, label, font, size, 1.2, accent, page_w - margin, y)
+
+
 def _cta_block(c, cfg, page_w, margin, baseline, ink, muted, centre=True):
     """The link, with its printed QR, at the foot of the page."""
     label = str(cfg.get("cta_label") or "").strip()
@@ -228,6 +253,7 @@ def _render_gift(c, page_w, page_h, cfg, accent, logo, image):
     _draw_tracked_centre(
         c, kicker, _serif(kicker, "SanB"), 6.6, 2.2, accent, y, page_w / 2.0
     )
+    _draw_partner_topline(c, cfg, page_w, margin, y + 18, accent, C_MUTED, C_INK, include_name=(logo is not None))
     y -= 34
 
     name = str(cfg.get("partner_name") or "").strip()
@@ -311,6 +337,7 @@ def _render_feature(c, page_w, page_h, cfg, accent, logo, image):
     y = page_h - image_h - 34
     kicker = str(cfg.get("kicker") or "WITH THE COMPLIMENTS OF").strip().upper()
     _draw_tracked(c, kicker, _serif(kicker, "SanB"), 6.4, 2.0, accent, margin, y)
+    _draw_partner_topline(c, cfg, page_w, margin, y + 18, accent, C_MUTED, C_INK, include_name=True)
 
     logo_h = min(0.5 * inch, page_h * 0.06)
     logo_drawn = False
@@ -319,17 +346,6 @@ def _render_feature(c, page_w, page_h, cfg, accent, logo, image):
         logo_drawn = _contain_image(
             c, logo, page_w - margin - logo_w, y - logo_h + 8, logo_w, logo_h, "left"
         )
-    if not logo_drawn:
-        name = str(cfg.get("partner_name") or "").strip().upper()
-        if name:
-            font = _serif(name, "SanB")
-            size = 6.2
-            while size > 4.6 and pdfmetrics.stringWidth(name, font, size) > inner * 0.5:
-                size -= 0.2
-            width = pdfmetrics.stringWidth(name, font, size) + 1.6 * (len(name) - 1)
-            _draw_tracked(
-                c, name, font, size, 1.6, C_MUTED, page_w - margin - width, y
-            )
     y -= 32
 
     headline = str(cfg.get("headline") or "").strip()
@@ -393,13 +409,15 @@ def _render_offer(c, page_w, page_h, cfg, accent, logo, image):
         logo_drawn = _contain_image(
             c, logo, margin, y - logo_h, logo_w, logo_h, "left"
         )
-    if not logo_drawn:
-        name = str(cfg.get("partner_name") or "").strip().upper()
-        if name:
-            font = _serif(name, "SanB")
-            size = 6.8
-            while size > 4.8 and pdfmetrics.stringWidth(name, font, size) > inner * 0.6:
-                size -= 0.2
+    name = str(cfg.get("partner_name") or "").strip().upper()
+    if name:
+        font = _serif(name, "SanB")
+        size = 6.8
+        while size > 4.8 and pdfmetrics.stringWidth(name, font, size) > inner * 0.6:
+            size -= 0.2
+        if logo_drawn:
+            _draw_tracked(c, name, font, size, 2.2, ink, margin, y - logo_h - 4)
+        else:
             _draw_tracked(c, name, font, size, 2.2, ink, margin, y)
     y -= max(0.62 * inch, page_h * 0.07)
 
