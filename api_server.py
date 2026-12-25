@@ -101,6 +101,9 @@ class TypesetRequest(BaseModel):
     # Advertiser page: up to four equal advert boxes, a quarter of the page
     # each, after the back matter or as a front plate.
     advert_page: dict = Field(default_factory=dict)
+    # Venue books may carry up to two advertiser pages; each is the same
+    # { enabled, placement, adverts } shape as advert_page.
+    advert_pages: list = Field(default_factory=list)
 
 
 class TypesetResponse(BaseModel):
