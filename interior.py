@@ -387,8 +387,6 @@ class InteriorFeatures:
             if not enabled:
                 return None
             style = str(self.icfg('drop_cap_style', 'dropped') or 'dropped').strip().lower()
-            if style == 'ornamental' and str(getattr(self, 'template_name', '') or '').strip().lower() == 'heritage':
-                style = 'dropped'
             lines = int(self.icfg('drop_cap_lines', 3) or 3)
         e = _eng()
         return {
@@ -496,10 +494,12 @@ class InteriorFeatures:
                    glyph_w + pad * 2, drop_size * cap_ratio + pad * 2.4,
                    fill=1, stroke=0)
         elif style == 'ornamental':
-            self._draw_ornamental_frame(lm + quote_w - 3,
-                                        baseline - drop_size * 0.24 - 3,
-                                        glyph_w + 6, drop_size * cap_ratio + 6,
-                                        cfg['color'])
+            # Heritage keeps the ornamental cap's spacing but no visible frame.
+            if str(getattr(self, 'template_name', '') or '').strip().lower() != 'heritage':
+                self._draw_ornamental_frame(lm + quote_w - 3,
+                                            baseline - drop_size * 0.24 - 3,
+                                            glyph_w + 6, drop_size * cap_ratio + 6,
+                                            cfg['color'])
 
         if style == 'outline':
             c.saveState()
