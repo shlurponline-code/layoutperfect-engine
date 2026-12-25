@@ -17,7 +17,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.utils import ImageReader
 from templates import TEMPLATES, draw_ornament, draw_scene_break, format_chapter_number
 from interior import (InteriorFeatures, extract_marked_blocks, apply_marked_blocks,
-                      resolve_font)
+                      resolve_font, strip_link_markup)
 
 # Supported image formats
 SUPPORTED_IMG = {'.jpg', '.jpeg', '.png', '.tiff', '.tif'}
@@ -988,6 +988,7 @@ class GenericBookBuilder:
         self.template = template
         self.isbn = (isbn or '').strip()
         self.chapter_start = 'recto'
+        self.page_offset = 0
         self.toc_entries = []
         self.toc_pages = set()
         self.verso_counter = 0
@@ -1022,6 +1023,8 @@ class GenericBookBuilder:
     
     def _render(self, path, toc_entries=None):
         r = BookRenderer(path)
+        r.page_num = int(getattr(self, 'page_offset', 0) or 0)
+        r.template_name = self.template
         r.image_base_dir = self.image_base_dir
         r.header_text = self.title
         r.chapter_end_ornament = self.chapter_end_ornament
@@ -1282,7 +1285,7 @@ class GenericBookBuilder:
                 + ", ".join(f"'{e[0]}' on page {e[1]}" for e in entries))
         self.toc_entries = entries
         self._set_trimbox()
-        problems = verify_toc_pages(self.output_path, entries, self.toc_pages)
+        problems = verify_toc_pages(self.output_path, entries, self.toc_pages, offset=-int(getattr(self, 'page_offset', 0) or 0))
         if problems:
             raise RuntimeError("Contents check failed: " + format_toc_problems(problems))
         
@@ -1313,6 +1316,7 @@ class GenericBookBuilder:
         # Manually adding pages via add_page() loses subsetted font resources,
         # causing KDP/IngramSpark to reject the PDF for unembedded fonts (Helvetica).
         writer = PdfWriter(clone_from=reader)
+        strip_link_annotations(writer)
         for page in writer.pages:
             page[NameObject('/TrimBox')] = ArrayObject([FloatObject(0), FloatObject(0), FloatObject(PAGE_W), FloatObject(PAGE_H)])
         writer.add_metadata({'/Title': self.title, '/Author': self.author,
@@ -1324,6 +1328,28 @@ class GenericBookBuilder:
         self.heading_warning = check_heading_counts(self.output_path, getattr(self, 'md_path', ''))
         if self.heading_warning: print(self.heading_warning)
 
+def strip_link_annotations(writer):
+    """Remove clickable link annotations from interior pages."""
+    from pypdf.generic import ArrayObject, NameObject
+    for page in writer.pages:
+        try:
+            if '/Annots' not in page:
+                continue
+            annots = page['/Annots']
+            keep = []
+            for ref in annots:
+                obj = ref.get_object() if hasattr(ref, 'get_object') else ref
+                if str(obj.get('/Subtype', '')) == '/Link':
+                    continue
+                keep.append(ref)
+            if keep:
+                page[NameObject('/Annots')] = ArrayObject(keep)
+            else:
+                del page['/Annots']
+        except Exception:
+            pass
+
+
 class BookRenderer(InteriorFeatures):
     def __init__(self, output_path):
         # initialFontName keeps ReportLab's default Helvetica preamble out of
@@ -1333,6 +1359,7 @@ class BookRenderer(InteriorFeatures):
         self.c.setTitle("From These Streets")
         self.c.setAuthor("David Oldham")
         self.page_num = 0
+        self._pages_started = False
         self.toc_entries = []
         self.suppress_hdr = False
         self.is_front_matter = True  # suppress folios in front matter
@@ -1439,7 +1466,8 @@ class BookRenderer(InteriorFeatures):
 
     def _new_page(self, suppress=False):
         if getattr(self, '_open_heading_tag', False): self._end_heading()
-        if self.page_num > 0: self.c.showPage()
+        if getattr(self, '_pages_started', self.page_num > 0): self.c.showPage()
+        self._pages_started = True
         self.page_num += 1; self._page_mcid = 0
         if self._in_toc: self._toc_pages.add(self.page_num)
         self.suppress_hdr = suppress; self.current_y = PAGE_H - MARGIN_TOP - 10
@@ -1752,6 +1780,7 @@ class BookRenderer(InteriorFeatures):
         text = re.sub(r'\*\*([^*]+)\*\*', r'\1', text)
         text = re.sub(r'\*([^*]+)\*', r'\1', text)
         text = re.sub(r'\[([^\]]+)\]\([^)]+\)', r'\1', text)
+        text = strip_link_markup(text)
         text = text.replace('\\"', '"').replace("\\'", "'")
         text = re.sub(r'__([^_]+)__', r'\1', text); text = re.sub(r'`([^`]+)`', r'\1', text)
         text = re.sub(r'^\s*#{1,6}\s+', '', text)  # never print leftover heading markers
@@ -2850,6 +2879,7 @@ class BookBuilder:
         self.language = language
         self.isbn = (isbn or '').strip()
         self.chapter_start = 'recto'
+        self.page_offset = 0
         self.toc_entries = []
         self.toc_pages = set()
         self.toc_title = get_toc_title(language)
@@ -2866,6 +2896,7 @@ class BookBuilder:
     
     def _render(self, path, toc_entries=None):
         r = BookRenderer(path)
+        r.page_num = int(getattr(self, 'page_offset', 0) or 0)
         r.image_base_dir = self.image_base_dir
         r.header_text = 'FROM THESE STREETS \u2013 Salfordians who Changed the World'
         r.toc_title = self.toc_title
@@ -2955,7 +2986,7 @@ class BookBuilder:
         self.toc_entries = entries
         # Set TrimBox
         self._set_trimbox()
-        problems = verify_toc_pages(self.output_path, entries, self.toc_pages)
+        problems = verify_toc_pages(self.output_path, entries, self.toc_pages, offset=-int(getattr(self, 'page_offset', 0) or 0))
         if problems:
             raise RuntimeError("Contents check failed: " + format_toc_problems(problems))
         
@@ -2993,6 +3024,7 @@ class BookBuilder:
         reader = PdfReader(self.output_path)
         # Use clone_from to preserve font embedding from the original ReportLab PDF.
         writer = PdfWriter(clone_from=reader)
+        strip_link_annotations(writer)
         for page in writer.pages:
             page[NameObject('/TrimBox')] = ArrayObject([FloatObject(0), FloatObject(0), FloatObject(PAGE_W), FloatObject(PAGE_H)])
         writer.add_metadata({'/Title': getattr(self, 'title', 'Untitled'), '/Author': getattr(self, 'author', 'Unknown'),
