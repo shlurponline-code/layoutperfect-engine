@@ -516,16 +516,24 @@ def _typeset_isolated(req: TypesetRequest):
             except Exception as partner_error:
                 raise RuntimeError('Partner page could not be included: ' + str(partner_error))
 
-        # Advertiser page — up to four equal advert images, two across the top
-        # and two across the bottom. Appended after the partner page at the
-        # back, or merged ahead of the book as a front plate.
-        if req.advert_page and req.advert_page.get('enabled'):
+        # Advertiser pages — up to two pages for venue books, each up to four
+        # equal advert images (two across the top, two across the bottom).
+        # Back pages append after the book; front pages merge ahead of it.
+        if advert_configs:
             try:
                 from adverts_page import apply_adverts_page
-                merged = apply_adverts_page(output_path, req.trim_width, req.trim_height, req.advert_page)
-                if not merged:
-                    raise RuntimeError('The advertiser page was not produced.')
-                verify_font_embedding(output_path)
+                back_configs = [p for p in advert_configs if str(p.get('placement') or 'back') != 'front']
+                front_configs = [p for p in advert_configs if str(p.get('placement') or 'back') == 'front']
+                for advert_cfg in back_configs:
+                    merged = apply_adverts_page(output_path, req.trim_width, req.trim_height, advert_cfg)
+                    if not merged:
+                        raise RuntimeError('The advertiser page was not produced.')
+                    verify_font_embedding(output_path)
+                for advert_cfg in reversed(front_configs):
+                    merged = apply_adverts_page(output_path, req.trim_width, req.trim_height, advert_cfg)
+                    if not merged:
+                        raise RuntimeError('The advertiser page was not produced.')
+                    verify_font_embedding(output_path)
             except Exception as adverts_error:
                 raise RuntimeError('Advertiser page could not be included: ' + str(adverts_error))
 
