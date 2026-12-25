@@ -460,6 +460,14 @@ def _typeset_isolated(req: TypesetRequest):
                 isbn=req.isbn,
             )
         builder.chapter_start = req.chapter_start or 'recto'
+        # Front plates are merged before the book after typesetting. Count them
+        # now so the contents and printed folios use the final physical pages.
+        front_page_offset = 0
+        if req.partner_page and req.partner_page.get('enabled') and str(req.partner_page.get('placement') or 'front') == 'front':
+            front_page_offset += 2
+        if req.advert_page and req.advert_page.get('enabled') and str(req.advert_page.get('placement') or 'back') == 'front':
+            front_page_offset += 2
+        builder.page_offset = front_page_offset
         
         block_types = ",".join(b.get('type','?') for b in builder.blocks)
         print(f"BLOCK_TYPES: {block_types}")
@@ -481,8 +489,6 @@ def _typeset_isolated(req: TypesetRequest):
         # is built. A failure there must never lose the typeset book, but the
         # reader is told the page was left out.
         page_warnings = []
-        partner_front_merged = False
-        adverts_front_merged = False
 
         try:
             if req.back_matter and req.back_matter.get('enabled'):
@@ -495,30 +501,28 @@ def _typeset_isolated(req: TypesetRequest):
 
         # Partner page — one page for a retail, travel or club partner. A front
         # plate is merged ahead of the book, a promo after the back matter.
-        try:
-            if req.partner_page and req.partner_page.get('enabled'):
+        if req.partner_page and req.partner_page.get('enabled'):
+            try:
                 from partner_page import apply_partner_page
                 merged = apply_partner_page(output_path, req.trim_width, req.trim_height, req.partner_page, req.language)
-                if merged and str(req.partner_page.get('placement') or 'front') == 'front':
-                    partner_front_merged = True
+                if not merged:
+                    raise RuntimeError('The partner page was not produced.')
                 verify_font_embedding(output_path)
-        except Exception as partner_error:
-            print('Partner page skipped: ' + str(partner_error))
-            page_warnings.append('The partner page was left out: ' + str(partner_error))
+            except Exception as partner_error:
+                raise RuntimeError('Partner page could not be included: ' + str(partner_error))
 
         # Advertiser page — up to four equal advert images, two across the top
         # and two across the bottom. Appended after the partner page at the
         # back, or merged ahead of the book as a front plate.
-        try:
-            if req.advert_page and req.advert_page.get('enabled'):
+        if req.advert_page and req.advert_page.get('enabled'):
+            try:
                 from adverts_page import apply_adverts_page
                 merged = apply_adverts_page(output_path, req.trim_width, req.trim_height, req.advert_page)
-                if merged and str(req.advert_page.get('placement') or 'back') == 'front':
-                    adverts_front_merged = True
+                if not merged:
+                    raise RuntimeError('The advertiser page was not produced.')
                 verify_font_embedding(output_path)
-        except Exception as adverts_error:
-            print('Adverts page skipped: ' + str(adverts_error))
-            page_warnings.append('The advertiser page was left out: ' + str(adverts_error))
+            except Exception as adverts_error:
+                raise RuntimeError('Advertiser page could not be included: ' + str(adverts_error))
 
         # OTHER version: the very last step is the blank final page, after all
         # back matter, adverts and partner pages.
@@ -526,16 +530,11 @@ def _typeset_isolated(req: TypesetRequest):
             engine.ensure_blank_last_page(output_path, PAGE_W, PAGE_H)
 
         # Contents check: every entry's heading must really be on the page listed.
-        # A partner or advert page placed at the front shifts physical pages by
-        # two without changing the printed page numbers.
-        page_offset = 0
-        if partner_front_merged:
-            page_offset += 2
-        if adverts_front_merged:
-            page_offset += 2
+        # Front plates are already counted in builder.page_offset, so the TOC
+        # entries and the final physical pages now agree.
         toc_entries = getattr(builder, 'toc_entries', None) or []
         toc_pages = getattr(builder, 'toc_pages', None)
-        problems = engine.verify_toc_pages(output_path, toc_entries, toc_pages, offset=page_offset)
+        problems = engine.verify_toc_pages(output_path, toc_entries, toc_pages)
         if problems:
             raise RuntimeError('Contents check failed: ' + engine.format_toc_problems(problems))
 
