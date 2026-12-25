@@ -540,7 +540,7 @@ def _typeset_isolated(req: TypesetRequest):
         # OTHER version: the very last step is the blank final page, after all
         # back matter, adverts and partner pages.
         if req.require_blank_last_page:
-            engine.ensure_blank_last_page(output_path, PAGE_W, PAGE_H)
+            engine.ensure_blank_last_page(output_path, req.trim_width * 72, req.trim_height * 72)
 
         # Contents check: every entry's heading must really be on the page listed.
         # Front plates are already counted in builder.page_offset, so the TOC
