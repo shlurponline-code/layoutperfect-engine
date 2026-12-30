@@ -910,7 +910,9 @@ class InteriorFeatures:
             ornaments.draw(c, key, cx, y, min(width * 2.0, self._tw() * 0.6), color, lw)
         else:
             draw_scene_break(c, y, cx, style, color)
-        self.current_y -= after
+        # The ornament is centred on y, while the next line is placed from its top.
+        # Add the line allowance so the gap below matches the gap above.
+        self.current_y -= after + 14 + 8
 
 
     # ══ Feature 4: running headers, rules and folios ══════════════════
