@@ -1216,14 +1216,15 @@ class GenericBookBuilder:
                         if r.current_y >= top_y - 5:
                             continue
                         # Rule 3: Skip if not enough space for break + 2 lines after
-                        if r.current_y - 64 < MARGIN_BOTTOM:
+                        _ss = r._page_scale()
+                        if r.current_y - 64 * _ss < MARGIN_BOTTOM:
                             continue
-                        r._check_page(40)
+                        r._check_page(40 * _ss)
                         if r.current_y >= top_y - 5:
                             continue
-                        if r.current_y - 64 < MARGIN_BOTTOM:
+                        if r.current_y - 64 * _ss < MARGIN_BOTTOM:
                             continue
-                        r.current_y -= 14
+                        r.current_y -= 14 * _ss
                         cx = r._lm() + r._tw() / 2
                         r.render_scene_break(_sb)
                     elif item['type'] == 'image':
