@@ -882,8 +882,9 @@ class InteriorFeatures:
         key = str(style or '').strip().lower()
         c = self.c
         cx = self._lm() + self._tw() / 2
-        before = float(self.icfg('scene_break_spacing_before', 14) or 14)
-        after = float(self.icfg('scene_break_spacing_after', 14) or 14)
+        scale = self._page_scale()
+        before = float(self.icfg('scene_break_spacing_before', 14) or 14) * scale
+        after = float(self.icfg('scene_break_spacing_after', 14) or 14) * scale
         color = self.icolor('scene_break_color', C_MID)
         frac = min(max(float(self.icfg('scene_break_width', 0.25) or 0.25), 0.05), 1.0)
         width = max(16.0, self._tw() * frac)
