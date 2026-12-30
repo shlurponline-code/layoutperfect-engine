@@ -868,6 +868,10 @@ class InteriorFeatures:
             ornaments.draw(c, corner, ox + dx * 8, oy + dy * 8, 14, color, 0.6)
 
     # ══ Feature 3: scene break ornaments ═════════════════════════════
+    def _page_scale(self):
+        """Vertical spacing scale for the selected trim size (1.0 at 8.5in)."""
+        return max(_eng().PAGE_H / (8.5 * 72.0), 0.5)
+
     def scene_break_style_name(self):
         return self.icfg('scene_break_style', None) or self.icfg('scene_break', 'dots')
 
